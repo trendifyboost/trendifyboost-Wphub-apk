@@ -27,6 +27,9 @@ export interface ChildProfile {
   isInternetPaused: boolean;
   isBedtimeActive: boolean;
   pairingCode: string;
+  pairingCodeExpiresAt?: string;
+  pairingStatus?: 'local' | 'pending' | 'registered';
+  pairingWarning?: string;
   emergencySos?: {
     active: boolean;
     timestamp: string;

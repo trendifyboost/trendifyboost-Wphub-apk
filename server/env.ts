@@ -1,0 +1,59 @@
+import path from 'node:path';
+import process from 'node:process';
+
+export interface ServerConfig {
+  port: number;
+  host: string;
+  tokenSecret: string;
+  tokenTtlSeconds: number;
+  pairingTtlMinutes: number;
+  offlineAfterSeconds: number;
+  pairRateLimitPerMin: number;
+  syncIntervalSeconds: number;
+  allowedOrigins: string[];
+  stateFile: string;
+  version: string;
+}
+
+const DEV_SECRET = 'familyguard-dev-insecure-secret';
+
+function int(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const env = process.env;
+  const production = env.NODE_ENV === 'production';
+
+  if (production && !env.DEVICE_TOKEN_SECRET) {
+    throw new Error('DEVICE_TOKEN_SECRET is required when NODE_ENV=production');
+  }
+
+  const origins = (
+    env.ALLOWED_ORIGINS ??
+    'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  return {
+    port: int(env.PORT, 3001),
+    host: env.HOST || '127.0.0.1',
+    tokenSecret: env.DEVICE_TOKEN_SECRET || DEV_SECRET,
+    tokenTtlSeconds: int(env.DEVICE_TOKEN_TTL_SECONDS, 86_400),
+    pairingTtlMinutes: int(env.PAIRING_CODE_TTL_MINUTES, 60),
+    offlineAfterSeconds: int(env.DEVICE_OFFLINE_AFTER_SECONDS, 120),
+    pairRateLimitPerMin: int(env.PAIR_RATE_LIMIT_PER_MIN, 5),
+    syncIntervalSeconds: int(env.SYNC_INTERVAL_SECONDS, 300),
+    allowedOrigins: origins,
+    stateFile: env.STATE_FILE || path.resolve(process.cwd(), 'server/data/state.json'),
+    version: '0.1.0',
+    ...overrides,
+  };
+}
+
+export function isUsingDevSecret(config: ServerConfig): boolean {
+  return config.tokenSecret === DEV_SECRET;
+}

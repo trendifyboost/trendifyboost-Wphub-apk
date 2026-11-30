@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ChildProfile } from '../types';
+import { UsbDeviceModal } from './UsbDeviceModal';
+import { useUsbBridge } from '../hooks/useUsbBridge';
 import {
   ShieldCheck,
   Smartphone,
@@ -12,6 +14,7 @@ import {
   PauseCircle,
   PlayCircle,
   Bell,
+  Usb,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -39,7 +42,23 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const activeChild = childrenList.find((c) => c.id === activeChildId) || childrenList[0];
 
+  const [usbOpen, setUsbOpen] = useState(false);
+  const usb = useUsbBridge();
+  const usbDot = usb.offline
+    ? 'bg-rose-500'
+    : usb.status?.state === 'ok'
+      ? 'bg-emerald-400 animate-pulse'
+      : usb.status?.state === 'unauthorized'
+        ? 'bg-amber-400'
+        : 'bg-slate-500';
+  const usbLabel = usb.offline
+    ? 'USB bridge offline'
+    : usb.status?.state === 'ok'
+      ? 'Phone connected over USB'
+      : 'USB phone';
+
   return (
+    <>
     <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 text-white shadow-md">
       {hasActiveSos && (
         <div className="bg-rose-600 px-4 py-2 text-white flex items-center justify-between text-sm font-medium animate-pulse">
@@ -144,6 +163,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="w-2 h-2 rounded-full bg-slate-950 animate-ping hidden sm:inline-block" />
             </button>
 
+            {/* USB Connected Phone */}
+            <button
+              id="btn-open-usb-phone"
+              onClick={() => setUsbOpen(true)}
+              className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 text-xs sm:text-sm px-3 py-2 rounded-xl transition-colors"
+              title={usbLabel}
+            >
+              <Usb className="w-4 h-4 text-teal-400" />
+              <span className="hidden lg:inline">USB Phone</span>
+              <span className={`w-2 h-2 rounded-full ${usbDot}`} />
+            </button>
+
             {/* PRD & Device Connection Guide */}
             <button
               id="btn-open-prd"
@@ -159,5 +190,16 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
     </header>
+
+      <UsbDeviceModal
+        isOpen={usbOpen}
+        onClose={() => setUsbOpen(false)}
+        status={usb.status}
+        offline={usb.offline}
+        busy={usb.busy}
+        onRefresh={usb.refresh}
+        onAction={usb.runAction}
+      />
+    </>
   );
 };

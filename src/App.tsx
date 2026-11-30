@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useBackend } from './hooks/useBackend';
+import { usePolicyPush } from './hooks/usePolicyPush';
+import { attachServerPairingCode } from './lib/pairing';
+import { mergeTelemetry } from './lib/telemetry';
+import { api, describeApiError } from './lib/apiClient';
 import {
   ChildProfile,
   AppLimit,
@@ -12,7 +17,6 @@ import {
   SafeZone,
   ActivityAlert,
   TimeRequest,
-  RemotePushSyncEvent,
 } from './types';
 import {
   INITIAL_CHILDREN,
@@ -22,7 +26,6 @@ import {
   INITIAL_SAFE_ZONES,
   INITIAL_ALERTS,
   INITIAL_TIME_REQUESTS,
-  INITIAL_SYNC_HISTORY,
   createDefaultSchedule,
   createDefaultWebFilter,
 } from './data/mockData';
@@ -50,7 +53,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Cpu,
-  Package,
+  WifiOff,
 } from 'lucide-react';
 
 export default function App() {
@@ -63,7 +66,6 @@ export default function App() {
     localStorage.removeItem('familyguard_safezones');
     localStorage.removeItem('familyguard_alerts');
     localStorage.removeItem('familyguard_requests');
-    localStorage.removeItem('familyguard_sync_history');
     localStorage.setItem('familyguard_cleaned_v2', 'true');
   }
 
@@ -107,18 +109,14 @@ export default function App() {
     return saved ? JSON.parse(saved) : INITIAL_TIME_REQUESTS;
   });
 
-  const [syncHistory, setSyncHistory] = useState<RemotePushSyncEvent[]>(() => {
-    const saved = localStorage.getItem('familyguard_sync_history');
-    return saved ? JSON.parse(saved) : INITIAL_SYNC_HISTORY;
-  });
-
   // Navigation & Modals
   const [activeTab, setActiveTab] = useState<'overview' | 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts' | 'diagnostics'>('overview');
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [isPRDOpen, setIsPRDOpen] = useState(false);
-  const [prdInitialTab, setPrdInitialTab] = useState<'prd' | 'api' | 'android' | 'tester' | 'apk'>('prd');
   const [isAddChildOpen, setIsAddChildOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const backend = useBackend();
 
   // Save to LocalStorage
   useEffect(() => {
@@ -148,10 +146,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('familyguard_requests', JSON.stringify(timeRequests));
   }, [timeRequests]);
-
-  useEffect(() => {
-    localStorage.setItem('familyguard_sync_history', JSON.stringify(syncHistory));
-  }, [syncHistory]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -200,7 +194,7 @@ export default function App() {
       setSafeZones([]);
       setAlerts([]);
       setTimeRequests([]);
-      setSyncHistory([]);
+      void api.resetDashboard().catch(() => undefined);
       showToast('All local data wiped. System is clean.');
     }
   };
@@ -211,133 +205,76 @@ export default function App() {
   const activeWebFilter = activeChild ? webFiltersState[activeChild.id] || createDefaultWebFilter() : createDefaultWebFilter();
   const activeSchedule = activeChild ? schedulesState[activeChild.id] || createDefaultSchedule() : createDefaultSchedule();
 
-  // Record and dispatch FCM Remote Push Sync event
-  const dispatchFcmPolicySync = (
-    childId: string,
-    policyCategory: RemotePushSyncEvent['policyCategory'],
-    policyChange: string,
-    payloadSummary?: string,
-    options?: { forceDeliver?: boolean; keepPending?: boolean }
-  ) => {
-    const targetChild = childrenList.find((c) => c.id === childId);
-    const timestamp = new Date().toLocaleString([], {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    const eventId = `sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const fcmMessageId = `fcm-${Math.random().toString(36).slice(2, 10)}`;
+  usePolicyPush({
+    children: childrenList,
+    apps: appsState,
+    schedules: schedulesState,
+    filters: webFiltersState,
+    enabled: backend.status === 'online',
+  });
 
-    const newEvent: RemotePushSyncEvent = {
-      id: eventId,
-      childId,
-      timestamp,
-      status: 'Pending',
-      policyCategory,
-      policyChange,
-      fcmMessageId,
-      payloadSummary,
-    };
+  // Server telemetry -> local profiles (policy fields are never overwritten)
+  useEffect(() => {
+    setChildrenList((prev) => mergeTelemetry(prev, backend.serverChildren));
+  }, [backend.serverChildren]);
 
-    setSyncHistory((prev) => [newEvent, ...prev].slice(0, 100));
-
-    const canDeliverNow =
-      options?.forceDeliver ||
-      (!options?.keepPending &&
-        (targetChild ? targetChild.isOnline && !targetChild.isInternetPaused : true));
-
-    if (canDeliverNow) {
-      const latency = 110 + Math.floor(Math.random() * 240);
-      setTimeout(() => {
-        setSyncHistory((prev) =>
-          prev.map((evt) =>
-            evt.id === eventId
-              ? { ...evt, status: 'Success', deliveryLatencyMs: latency }
-              : evt
-          )
-        );
-      }, 900);
+  // Re-register local profiles the server has never seen (e.g. server state was reset)
+  const syncedChildIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (backend.status !== 'online') return;
+    for (const child of childrenList) {
+      if (backend.serverChildren[child.id] || syncedChildIds.current.has(child.id)) continue;
+      syncedChildIds.current.add(child.id);
+      void attachServerPairingCode(child)
+        .then((patch) => {
+          setChildrenList((prev) => prev.map((c) => (c.id === child.id ? { ...c, ...patch } : c)));
+        })
+        .catch(() => {
+          syncedChildIds.current.delete(child.id);
+        });
     }
-  };
+  }, [backend.status, backend.serverChildren, childrenList]);
 
   // Handlers
   const handleTogglePauseInternet = (childId: string) => {
-    const target = childrenList.find((c) => c.id === childId);
-    if (!target) return;
-    const nextState = !target.isInternetPaused;
-
     setChildrenList((prev) =>
-      prev.map((c) => (c.id === childId ? { ...c, isInternetPaused: nextState } : c))
+      prev.map((c) => {
+        if (c.id === childId) {
+          const nextState = !c.isInternetPaused;
+          showToast(nextState ? `Internet PAUSED on ${c.name}'s device` : `Internet RESUMED for ${c.name}`);
+          playChime('success');
+          return { ...c, isInternetPaused: nextState };
+        }
+        return c;
+      })
     );
-
-    showToast(
-      nextState ? `Internet PAUSED on ${target.name}'s device` : `Internet RESUMED for ${target.name}`
-    );
-    playChime('success');
-
-    dispatchFcmPolicySync(
-      childId,
-      'Network',
-      nextState ? 'Internet access paused immediately' : 'Internet access resumed',
-      JSON.stringify({ type: 'POLICY_NETWORK', internet_paused: nextState, priority: 'high' }),
-      { forceDeliver: target.isOnline }
-    );
-
-    // If internet was just resumed, flush any queued Pending FCM sync events for this device
-    if (!nextState && target.isOnline) {
-      setTimeout(() => {
-        setSyncHistory((prev) =>
-          prev.map((evt) =>
-            evt.childId === childId && evt.status === 'Pending'
-              ? { ...evt, status: 'Success', deliveryLatencyMs: 185 }
-              : evt
-          )
-        );
-      }, 1100);
-    }
   };
 
   const handleToggleBedtime = (childId: string) => {
-    const target = childrenList.find((c) => c.id === childId);
-    if (!target) return;
-    const nextState = !target.isBedtimeActive;
-
     setChildrenList((prev) =>
-      prev.map((c) => (c.id === childId ? { ...c, isBedtimeActive: nextState } : c))
-    );
-
-    showToast(
-      nextState ? `Bedtime locked on ${target.name}'s device` : `Bedtime unlocked for ${target.name}`
-    );
-    playChime('success');
-
-    dispatchFcmPolicySync(
-      childId,
-      'Bedtime',
-      nextState ? 'Bedtime lockout activated immediately' : 'Bedtime lockout deactivated',
-      JSON.stringify({ type: 'POLICY_BEDTIME', bedtime_active: nextState })
+      prev.map((c) => {
+        if (c.id === childId) {
+          const nextState = !c.isBedtimeActive;
+          showToast(nextState ? `Bedtime locked on ${c.name}'s device` : `Bedtime unlocked for ${c.name}`);
+          playChime('success');
+          return { ...c, isBedtimeActive: nextState };
+        }
+        return c;
+      })
     );
   };
 
   const handleAddBonusMinutes = (childId: string, minutes: number) => {
-    const target = childrenList.find((c) => c.id === childId);
-    if (!target) return;
-    const newLimit = target.dailyLimitMinutes + minutes;
-
     setChildrenList((prev) =>
-      prev.map((c) => (c.id === childId ? { ...c, dailyLimitMinutes: newLimit } : c))
-    );
-
-    showToast(`Granted +${minutes}m bonus screen time to ${target.name}!`);
-    playChime('success');
-
-    dispatchFcmPolicySync(
-      childId,
-      'Screen Time',
-      `Granted +${minutes}m bonus time (new daily limit: ${newLimit}m)`,
-      JSON.stringify({ type: 'POLICY_SCREEN_TIME', bonus_minutes: minutes, daily_limit: newLimit })
+      prev.map((c) => {
+        if (c.id === childId) {
+          const newLimit = c.dailyLimitMinutes + minutes;
+          showToast(`Granted +${minutes}m bonus screen time to ${c.name}!`);
+          playChime('success');
+          return { ...c, dailyLimitMinutes: newLimit };
+        }
+        return c;
+      })
     );
   };
 
@@ -348,49 +285,15 @@ export default function App() {
     );
     showToast('Schedule policies updated and pushed to device!');
     playChime('success');
-
-    const bedtimeSummary = updated.bedtimeEnabled
-      ? `Bedtime ${updated.bedtimeStart}–${updated.bedtimeEnd}`
-      : 'Bedtime disabled';
-    dispatchFcmPolicySync(
-      childId,
-      'Bedtime',
-      `Schedule updated: ${bedtimeSummary}, Weekday limit ${updated.weekdayLimitMinutes}m`,
-      JSON.stringify({
-        type: 'POLICY_SCHEDULE',
-        bedtime_enabled: updated.bedtimeEnabled,
-        bedtime_start: updated.bedtimeStart,
-        bedtime_end: updated.bedtimeEnd,
-        weekday_limit_min: updated.weekdayLimitMinutes,
-      })
-    );
   };
 
   const handleUpdateAppLimit = (childId: string, appId: string, status: AppLimit['status'], limitMinutes: number) => {
-    const targetApp = (appsState[childId] || []).find((a) => a.id === appId);
     setAppsState((prev) => {
       const current = prev[childId] || [];
       const updated = current.map((a) => (a.id === appId ? { ...a, status, dailyLimitMinutes: limitMinutes } : a));
       return { ...prev, [childId]: updated };
     });
     showToast('App policy updated.');
-
-    const appLabel = targetApp ? targetApp.name : appId;
-    const statusLabel =
-      status === 'limited'
-        ? `limited to ${limitMinutes}m/day`
-        : status.replace('_', ' ');
-    dispatchFcmPolicySync(
-      childId,
-      'App Limits',
-      `App rule updated: ${appLabel} set to ${statusLabel}`,
-      JSON.stringify({
-        type: 'POLICY_APP_LIMIT',
-        package: targetApp?.packageName || appId,
-        status,
-        daily_limit_min: limitMinutes,
-      })
-    );
   };
 
   const handleAddApp = (childId: string, newApp: Omit<AppLimit, 'id' | 'usedMinutesToday'>) => {
@@ -404,81 +307,22 @@ export default function App() {
       [childId]: [fullApp, ...(prev[childId] || [])],
     }));
     showToast(`Added policy for ${newApp.name}.`);
-
-    dispatchFcmPolicySync(
-      childId,
-      'App Limits',
-      `Added app rule: ${newApp.name} (${newApp.status.replace('_', ' ')})`,
-      JSON.stringify({
-        type: 'POLICY_APP_ADD',
-        package: newApp.packageName,
-        status: newApp.status,
-        daily_limit_min: newApp.dailyLimitMinutes,
-      })
-    );
   };
 
   const handleUpdateWebFilter = (childId: string, updated: WebFilterSettings) => {
     setWebFiltersState((prev) => ({ ...prev, [childId]: updated }));
     showToast('Web filter firewall rules updated and synced.');
     playChime('success');
-
-    const activeFilters = [
-      updated.safeSearch && 'SafeSearch',
-      updated.youtubeRestricted && 'YouTube Restricted',
-      updated.blockAdult && 'Adult',
-      updated.blockGambling && 'Gambling',
-      updated.blockViolence && 'Violence',
-      updated.blockSocial && 'Social',
-      updated.blockGaming && 'Gaming',
-    ].filter(Boolean).length;
-
-    dispatchFcmPolicySync(
-      childId,
-      'Web Filter',
-      `Firewall rules synced (${activeFilters} protections, ${updated.customBlockedUrls.length} blocked domains)`,
-      JSON.stringify({
-        type: 'POLICY_WEB_FILTER',
-        safe_search: updated.safeSearch,
-        custom_blocked_count: updated.customBlockedUrls.length,
-        custom_allowed_count: updated.customAllowedUrls.length,
-      })
-    );
   };
 
   const handleAddSafeZone = (newZone: SafeZone) => {
     setSafeZones((prev) => [newZone, ...prev]);
     showToast(`Safe zone "${newZone.name}" created!`);
-
-    if (activeChild) {
-      dispatchFcmPolicySync(
-        activeChild.id,
-        'Safe Zones',
-        `Geofence added: "${newZone.name}" (${newZone.radiusMeters}m radius)`,
-        JSON.stringify({
-          type: 'POLICY_GEOFENCE_ADD',
-          zone: newZone.name,
-          lat: newZone.lat,
-          lng: newZone.lng,
-          radius_m: newZone.radiusMeters,
-        })
-      );
-    }
   };
 
   const handleDeleteSafeZone = (zoneId: string) => {
-    const removedZone = safeZones.find((z) => z.id === zoneId);
     setSafeZones((prev) => prev.filter((z) => z.id !== zoneId));
     showToast('Safe zone removed.');
-
-    if (activeChild) {
-      dispatchFcmPolicySync(
-        activeChild.id,
-        'Safe Zones',
-        `Geofence removed: "${removedZone?.name || zoneId}"`,
-        JSON.stringify({ type: 'POLICY_GEOFENCE_REMOVE', zone_id: zoneId })
-      );
-    }
   };
 
   const handleRefreshLocation = (childId: string) => {
@@ -591,74 +435,54 @@ export default function App() {
     setWebFiltersState((prev) => ({ ...prev, [newChild.id]: createDefaultWebFilter() }));
     setSchedulesState((prev) => ({ ...prev, [newChild.id]: createDefaultSchedule() }));
     setActiveChildId(newChild.id);
-    showToast(`Child profile for ${newChild.name} created! Pairing PIN: ${newChild.pairingCode}`);
+    showToast(`Child profile for ${newChild.name} saved. Requesting pairing code...`);
 
-    dispatchFcmPolicySync(
-      newChild.id,
-      'Device Sync',
-      `Device paired (${newChild.pairingCode}) & initial policy bundle pushed`,
-      JSON.stringify({
-        type: 'POLICY_BOOTSTRAP',
-        pairing_code: newChild.pairingCode,
-        device_model: newChild.deviceModel,
-      }),
-      { forceDeliver: true }
-    );
-  };
-
-  const handleTriggerManualSync = (childId: string) => {
-    const target = childrenList.find((c) => c.id === childId);
-    if (!target) return;
-    const sched = schedulesState[childId] || createDefaultSchedule();
-    const appCount = (appsState[childId] || []).length;
-
-    dispatchFcmPolicySync(
-      childId,
-      'Device Sync',
-      `Full policy snapshot pushed (Bedtime ${sched.bedtimeStart}–${sched.bedtimeEnd}, ${appCount} app rules)`,
-      JSON.stringify({
-        type: 'POLICY_FULL_SYNC',
-        daily_limit_min: target.dailyLimitMinutes,
-        bedtime_enabled: sched.bedtimeEnabled,
-        app_rules: appCount,
+    void attachServerPairingCode(newChild)
+      .then((patch) => {
+        syncedChildIds.current.add(newChild.id);
+        setChildrenList((prev) => prev.map((c) => (c.id === newChild.id ? { ...c, ...patch } : c)));
+        const minutes = patch.pairingCodeExpiresAt
+          ? Math.max(1, Math.round((Date.parse(patch.pairingCodeExpiresAt) - Date.now()) / 60000))
+          : 60;
+        showToast(`Pairing code for ${newChild.name}: ${patch.pairingCode} (valid ${minutes} min)`);
+        playChime('success');
       })
-    );
-    showToast(`FCM silent policy push dispatched to ${target.deviceName}.`);
+      .catch((error) => {
+        setChildrenList((prev) =>
+          prev.map((c) =>
+            c.id === newChild.id
+              ? { ...c, pairingStatus: 'local', pairingWarning: describeApiError(error) }
+              : c
+          )
+        );
+        showToast(`Saved locally. ${describeApiError(error)}`);
+      });
   };
 
-  const handleRetrySync = (eventId: string) => {
-    const targetEvt = syncHistory.find((e) => e.id === eventId);
-    if (!targetEvt) return;
-    const latency = 125 + Math.floor(Math.random() * 190);
-
-    showToast(`Retrying FCM push ${targetEvt.fcmMessageId}...`);
-    setTimeout(() => {
-      setSyncHistory((prev) =>
-        prev.map((evt) =>
-          evt.id === eventId
+  const handleRegeneratePairingCode = async (childId: string): Promise<string> => {
+    try {
+      const info = await api.regeneratePairingCode(childId);
+      setChildrenList((prev) =>
+        prev.map((c) =>
+          c.id === childId
             ? {
-                ...evt,
-                status: 'Success',
-                deliveryLatencyMs: latency,
-                timestamp: new Date().toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                }),
+                ...c,
+                pairingCode: info.pairingCode,
+                pairingCodeExpiresAt: info.expiresAt,
+                pairingStatus: 'registered',
+                pairingWarning: undefined,
               }
-            : evt
+            : c
         )
       );
-      showToast('FCM retry acknowledged by device!');
-      playChime('success');
-    }, 850);
-  };
-
-  const handleClearSyncHistory = (childId: string) => {
-    setSyncHistory((prev) => prev.filter((e) => e.childId !== childId));
-    showToast('Cleared FCM sync history for this device.');
+      const minutes = Math.max(1, Math.round(info.ttlSeconds / 60));
+      showToast(`New pairing code: ${info.pairingCode} (valid ${minutes} min)`);
+      return info.pairingCode;
+    } catch (error) {
+      const message = describeApiError(error);
+      showToast(message);
+      throw error;
+    }
   };
 
   const pendingRequestsCount = activeChild
@@ -690,10 +514,7 @@ export default function App() {
             setIsSimulatorOpen(true);
           }
         }}
-        onOpenPRD={() => {
-          setPrdInitialTab('prd');
-          setIsPRDOpen(true);
-        }}
+        onOpenPRD={() => setIsPRDOpen(true)}
         activeAlertCount={alerts.length}
         hasActiveSos={hasActiveSos}
         onDismissSos={handleDismissSos}
@@ -701,17 +522,20 @@ export default function App() {
 
       {/* Main App Container */}
       <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {backend.status === 'offline' && (
+          <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3 text-xs text-amber-200">
+            <WifiOff className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-400" />
+            <div>
+              <span className="font-bold">Pairing server offline.</span> The dashboard is working from local data only —
+              new pairing codes, device telemetry and policy pushes are paused. Start it with{' '}
+              <code className="font-mono bg-slate-900/60 px-1 rounded">npm run dev</code>.
+            </div>
+          </div>
+        )}
         {childrenList.length === 0 ? (
           <EmptyState
             onOpenAddChild={() => setIsAddChildOpen(true)}
-            onOpenPRD={() => {
-              setPrdInitialTab('prd');
-              setIsPRDOpen(true);
-            }}
-            onOpenApkBuilder={() => {
-              setPrdInitialTab('apk');
-              setIsPRDOpen(true);
-            }}
+            onOpenPRD={() => setIsPRDOpen(true)}
           />
         ) : (
           <>
@@ -735,7 +559,7 @@ export default function App() {
                     id: 'diagnostics',
                     label: 'Permissions & Diagnostics',
                     icon: Cpu,
-                    badge: '10 Subsystems',
+                    badge: 'Manifest Audit',
                     badgeColor: 'bg-teal-500/20 text-teal-300 border border-teal-500/30',
                   },
                 ].map((tab) => {
@@ -794,6 +618,7 @@ export default function App() {
                   onRejectRequest={handleRejectRequest}
                   onNavigateTab={(tab) => setActiveTab(tab)}
                   onOpenSimulator={() => setIsSimulatorOpen(true)}
+                  onRegeneratePairingCode={handleRegeneratePairingCode}
                 />
               )}
 
@@ -847,13 +672,7 @@ export default function App() {
               )}
 
               {activeTab === 'diagnostics' && activeChild && (
-                <CompanionDeviceAudit
-                  child={activeChild}
-                  syncHistory={syncHistory.filter((e) => e.childId === activeChild.id)}
-                  onTriggerManualSync={handleTriggerManualSync}
-                  onRetrySync={handleRetrySync}
-                  onClearSyncHistory={handleClearSyncHistory}
-                />
+                <CompanionDeviceAudit child={activeChild} />
               )}
             </main>
           </>
@@ -861,23 +680,9 @@ export default function App() {
       </div>
 
       {/* Floating Bottom Action for Quick Testing */}
-      <div className="fixed bottom-4 right-4 z-30 flex items-center gap-2 flex-wrap justify-end">
+      <div className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
         <button
-          onClick={() => {
-            setPrdInitialTab('apk');
-            setIsPRDOpen(true);
-          }}
-          className="bg-slate-900/90 backdrop-blur-md hover:bg-slate-800 text-emerald-300 hover:text-emerald-200 border border-emerald-500/30 px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-lg transition-all flex items-center gap-1.5"
-        >
-          <Package className="w-4 h-4 text-emerald-400" />
-          <span>Build Android APK</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setPrdInitialTab('prd');
-            setIsPRDOpen(true);
-          }}
+          onClick={() => setIsPRDOpen(true)}
           className="bg-slate-900/90 backdrop-blur-md hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-700 px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-lg transition-all flex items-center gap-1.5"
         >
           <BookOpen className="w-4 h-4 text-emerald-400" />
@@ -915,9 +720,10 @@ export default function App() {
       <ConnectionGuideModal
         isOpen={isPRDOpen}
         onClose={() => setIsPRDOpen(false)}
-        pairingCode={activeChild?.pairingCode || 'FG-PAIR'}
+        pairingCode={activeChild?.pairingCode || ''}
+        childId={activeChild?.id || ''}
         childName={activeChild?.name || 'New Device'}
-        initialTab={prdInitialTab}
+        expiresAt={activeChild?.pairingCodeExpiresAt}
       />
 
       <AddChildModal

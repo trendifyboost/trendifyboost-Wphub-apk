@@ -8,19 +8,16 @@ import {
   KeyRound,
   CheckCircle2,
   Lock,
-  Package,
 } from 'lucide-react';
 
 interface EmptyStateProps {
   onOpenAddChild: () => void;
   onOpenPRD: () => void;
-  onOpenApkBuilder: () => void;
 }
 
 export const EmptyState: React.FC<EmptyStateProps> = ({
   onOpenAddChild,
   onOpenPRD,
-  onOpenApkBuilder,
 }) => {
   return (
     <div className="max-w-3xl mx-auto py-12 px-4 text-center space-y-8">
@@ -48,14 +45,6 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         >
           <Plus className="w-5 h-5" />
           <span>Pair First Child Device</span>
-        </button>
-
-        <button
-          onClick={onOpenApkBuilder}
-          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 hover:text-emerald-200 border border-emerald-500/30 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
-        >
-          <Package className="w-4 h-4 text-emerald-400" />
-          <span>Build Android APK</span>
         </button>
 
         <button

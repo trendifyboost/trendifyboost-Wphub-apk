@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Moon,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { AppIcon } from './AppIcon';
 
@@ -35,6 +36,7 @@ interface DashboardOverviewProps {
   onRejectRequest: (requestId: string) => void;
   onNavigateTab: (tab: 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts') => void;
   onOpenSimulator: () => void;
+  onRegeneratePairingCode?: (childId: string) => Promise<string> | void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -50,13 +52,39 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onRejectRequest,
   onNavigateTab,
   onOpenSimulator,
+  onRegeneratePairingCode,
 }) => {
   const [copiedCode, setCopiedCode] = React.useState(false);
+  const [regenerating, setRegenerating] = React.useState(false);
+  const [nowTick, setNowTick] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    if (!child.pairingCodeExpiresAt) return;
+    const interval = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [child.pairingCodeExpiresAt]);
+
+  const expiry = child.pairingCodeExpiresAt ? Date.parse(child.pairingCodeExpiresAt) : NaN;
+  const remainingSeconds = Number.isFinite(expiry) ? Math.max(0, Math.floor((expiry - nowTick) / 1000)) : null;
+  const codeExpired = remainingSeconds !== null && remainingSeconds <= 0;
 
   const handleCopyPairingCode = () => {
+    if (!child.pairingCode) return;
     navigator.clipboard.writeText(child.pairingCode);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleRegenerate = async () => {
+    if (!onRegeneratePairingCode) return;
+    setRegenerating(true);
+    try {
+      await onRegeneratePairingCode(child.id);
+    } catch {
+      // App surfaces the error toast
+    } finally {
+      setRegenerating(false);
+    }
   };
 
   const usedHours = Math.floor(child.screenTimeTodayMinutes / 60);
@@ -143,19 +171,70 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
 
               {/* Pairing Code info */}
-              <div className="pt-2 flex items-center gap-2">
+              <div className="pt-2 flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-slate-400">Pairing Code:</span>
-                <span className="font-mono text-xs font-bold bg-slate-800 text-emerald-400 px-2 py-0.5 rounded border border-slate-700 tracking-wider">
-                  {child.pairingCode}
-                </span>
-                <button
-                  onClick={handleCopyPairingCode}
-                  className="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
-                  title="Copy Pairing Code for Child App"
-                >
-                  <Copy className="w-3 h-3" />
-                  <span>{copiedCode ? 'Copied!' : 'Copy'}</span>
-                </button>
+                {child.pairingCode ? (
+                  <span
+                    className={`font-mono text-xs font-bold px-2 py-0.5 rounded border tracking-wider ${
+                      codeExpired
+                        ? 'bg-slate-800 text-slate-500 border-slate-700 line-through'
+                        : 'bg-slate-800 text-emerald-400 border-slate-700'
+                    }`}
+                  >
+                    {child.pairingCode}
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-500 italic">
+                    {child.pairingStatus === 'pending' ? 'requesting…' : 'none'}
+                  </span>
+                )}
+
+                {remainingSeconds !== null && !codeExpired && (
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    expires in {Math.floor(remainingSeconds / 60)}m {String(remainingSeconds % 60).padStart(2, '0')}s
+                  </span>
+                )}
+                {codeExpired && (
+                  <span className="text-[11px] text-rose-400 font-semibold">Expired</span>
+                )}
+                {child.pairingStatus === 'local' && (
+                  <span className="text-[11px] text-amber-400 font-semibold" title={child.pairingWarning}>
+                    local only
+                  </span>
+                )}
+
+                {child.pairingCode && !codeExpired && (
+                  <button
+                    onClick={handleCopyPairingCode}
+                    className="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
+                    title="Copy Pairing Code for Child App"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>{copiedCode ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                )}
+
+                {onRegeneratePairingCode && (
+                  <button
+                    onClick={handleRegenerate}
+                    disabled={regenerating}
+                    className={`text-xs flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                      codeExpired || !child.pairingCode
+                        ? 'text-amber-400 hover:text-amber-300 hover:bg-slate-800 font-semibold'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                    } ${regenerating ? 'opacity-60 cursor-wait' : ''}`}
+                    title="Regenerate pairing code (invalidates the previous one)"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
+                    <span>
+                      {regenerating
+                        ? 'Regenerating…'
+                        : codeExpired || !child.pairingCode
+                        ? 'Generate Code'
+                        : 'Regenerate'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

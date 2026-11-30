@@ -26,7 +26,6 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
-    const randomPin = `FG-${Math.floor(1000 + Math.random() * 9000)}`;
     const newChild: ChildProfile = {
       id: `child-${Date.now()}`,
       name: name.trim(),
@@ -38,9 +37,9 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
       osVersion: 'Android 13 / itel OS',
       batteryLevel: 92,
       isCharging: false,
-      isOnline: true,
-      lastSeen: 'Just paired',
-      currentStatus: 'at_home',
+      isOnline: false,
+      lastSeen: 'Not paired yet',
+      currentStatus: 'offline',
       location: {
         lat: 23.8103,
         lng: 90.4125,
@@ -52,7 +51,8 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
       dailyLimitMinutes: dailyLimit,
       isInternetPaused: false,
       isBedtimeActive: false,
-      pairingCode: randomPin,
+      pairingCode: '',
+      pairingStatus: 'pending',
     };
 
     onAddChild(newChild);
@@ -157,7 +157,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
               type="submit"
               className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
             >
-              Generate Pairing PIN
+              Create Profile &amp; Request Code
             </button>
           </div>
         </form>

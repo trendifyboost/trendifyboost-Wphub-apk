@@ -1,12 +1,8 @@
 import React, { useState } from 'react';
-import {
-  ChildProfile,
-  ManifestPermissionGroup,
-  PermissionAccessEvent,
-  RemotePushSyncEvent,
-} from '../types';
-import { SyncHistory } from './SyncHistory';
-import { AndroidApkBuilder } from './AndroidApkBuilder';
+import { ChildProfile, ManifestPermissionGroup, PermissionAccessEvent } from '../types';
+import { api, ApiClientError, describeApiError } from '../lib/apiClient';
+import { formatLastSeen } from '../lib/telemetry';
+import { COMPANION_MANIFEST_XML } from '../data/manifestSpec';
 import {
   ShieldAlert,
   MapPin,
@@ -33,25 +29,15 @@ import {
 
 interface CompanionDeviceAuditProps {
   child: ChildProfile;
-  syncHistory: RemotePushSyncEvent[];
-  onTriggerManualSync: (childId: string) => void;
-  onRetrySync: (eventId: string) => void;
-  onClearSyncHistory: (childId: string) => void;
 }
 
-export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
-  child,
-  syncHistory,
-  onTriggerManualSync,
-  onRetrySync,
-  onClearSyncHistory,
-}) => {
+export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({ child }) => {
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [showFullXml, setShowFullXml] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
-  const [probeSuccessMessage, setProbeSuccessMessage] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // The 10 subsystem categories derived directly from the user's AndroidManifest.xml
+  // Compliant permission groups matching the companion manifest (see manifestSpec.ts)
   const [permissionGroups, setPermissionGroups] = useState<ManifestPermissionGroup[]>([
     {
       id: 'location',
@@ -84,55 +70,6 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
       isRuntime: false,
     },
     {
-      id: 'telephony',
-      categoryName: 'Call & Phone State Telephony',
-      icon: 'PhoneCall',
-      permissions: [
-        'android.permission.CALL_PHONE',
-        'android.permission.READ_PHONE_STATE',
-        'android.permission.READ_CALL_LOG',
-      ],
-      hardwareFeature: 'android.hardware.telephony',
-      status: 'granted',
-      syncHealthPercent: 95,
-      lastSyncTime: '15 min ago',
-      description: 'Enables emergency calling during bedtime lockouts and checks network carrier state.',
-      isRuntime: true,
-    },
-    {
-      id: 'sms',
-      categoryName: 'SMS Safety Monitor',
-      icon: 'MessageSquare',
-      permissions: [
-        'android.permission.READ_SMS',
-        'android.permission.RECEIVE_SMS',
-        'android.permission.SEND_SMS',
-      ],
-      status: 'granted',
-      syncHealthPercent: 92,
-      lastSyncTime: '30 min ago',
-      description: 'Emergency fallback SMS channel for SOS dispatch when cellular data is disconnected.',
-      isRuntime: true,
-    },
-    {
-      id: 'bluetooth',
-      categoryName: 'Bluetooth Beacon & Proximity',
-      icon: 'Bluetooth',
-      permissions: [
-        'android.permission.BLUETOOTH_SCAN',
-        'android.permission.BLUETOOTH_CONNECT',
-        'android.permission.BLUETOOTH_ADVERTISE',
-        'android.permission.BLUETOOTH',
-        'android.permission.BLUETOOTH_ADMIN',
-      ],
-      hardwareFeature: 'android.hardware.bluetooth',
-      status: 'granted',
-      syncHealthPercent: 88,
-      lastSyncTime: '45 min ago',
-      description: 'Scans for parent beacon proximity and school Wi-Fi/Bluetooth anchors.',
-      isRuntime: true,
-    },
-    {
       id: 'notifications',
       categoryName: 'System & Push Notifications',
       icon: 'Bell',
@@ -145,16 +82,13 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     },
     {
       id: 'contacts',
-      categoryName: 'Contacts Directory',
+      categoryName: 'Trusted Emergency Contacts',
       icon: 'Users',
-      permissions: [
-        'android.permission.READ_CONTACTS',
-        'android.permission.WRITE_CONTACTS',
-      ],
+      permissions: ['android.permission.READ_CONTACTS'],
       status: 'granted',
       syncHealthPercent: 90,
       lastSyncTime: '1 hour ago',
-      description: 'Allows parent to designate trusted emergency contacts (e.g., Mom, Dad, Police).',
+      description: 'Read-only lookup of trusted emergency contacts (e.g., Mom, Dad, Police) for the SOS screen.',
       isRuntime: true,
     },
     {
@@ -170,32 +104,41 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
       isRuntime: true,
     },
     {
-      id: 'audio',
-      categoryName: 'Microphone & Audio Input',
-      icon: 'Mic',
-      permissions: ['android.permission.RECORD_AUDIO'],
-      hardwareFeature: 'android.hardware.microphone',
-      status: 'pending',
-      syncHealthPercent: 75,
-      lastSyncTime: '3 hours ago',
-      description: 'Required for two-way family voice notes and emergency acoustic SOS alarms.',
+      id: 'usage',
+      categoryName: 'Usage Access (Screen Time)',
+      icon: 'Clock',
+      permissions: ['android.permission.PACKAGE_USAGE_STATS'],
+      status: 'granted',
+      syncHealthPercent: 96,
+      lastSyncTime: 'Just now',
+      description: 'Reads per-app foreground time via UsageStatsManager. Granted by the parent in Settings > Special app access.',
       isRuntime: true,
     },
     {
-      id: 'storage',
-      categoryName: 'Storage & Media FileProvider',
-      icon: 'HardDrive',
+      id: 'overlay',
+      categoryName: 'Overlay Lock Screen',
+      icon: 'ShieldAlert',
+      permissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
+      status: 'granted',
+      syncHealthPercent: 100,
+      lastSyncTime: 'Just now',
+      description: 'Draws the full-screen lock over blocked apps during bedtime, daily caps or per-app limits. Always leaves ACTION_DIAL reachable.',
+      isRuntime: true,
+    },
+    {
+      id: 'sync',
+      categoryName: 'Foreground Sync Service',
+      icon: 'RefreshCw',
       permissions: [
-        'android.permission.READ_EXTERNAL_STORAGE',
-        'android.permission.READ_MEDIA_IMAGES',
-        'android.permission.READ_MEDIA_VIDEO',
-        'android.permission.READ_MEDIA_AUDIO',
+        'android.permission.FOREGROUND_SERVICE',
+        'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+        'android.permission.RECEIVE_BOOT_COMPLETED',
       ],
       status: 'granted',
-      syncHealthPercent: 95,
-      lastSyncTime: '1 hour ago',
-      description: 'Local app cache, safety policy persistence, and FileProvider export.',
-      isRuntime: true,
+      syncHealthPercent: 99,
+      lastSyncTime: 'Just now',
+      description: 'Sticky dataSync service polling policy every 60 s, evaluating usage and pushing heartbeats. Restarts after reboot.',
+      isRuntime: false,
     },
   ]);
 
@@ -231,138 +174,58 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     {
       id: 'evt-4',
       timestamp: 'Today, 12:30:15',
-      subsystem: 'Bluetooth',
-      permission: 'BLUETOOTH_CONNECT',
-      triggerApp: 'ProximityDetector',
+      subsystem: 'Usage Access',
+      permission: 'PACKAGE_USAGE_STATS',
+      triggerApp: 'UsageReader',
       actionTaken: 'Audited',
-      details: 'Periodic proximity scan completed. 0 beacon anomalies detected.',
+      details: 'Daily UsageStatsManager query completed for 12 tracked packages.',
     },
   ]);
 
-  const rawManifestXml = `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-
-    <!-- GPS & Location Permissions -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-
-    <!-- Bluetooth Permissions -->
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-
-    <!-- Camera Permission -->
-    <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Mic / Audio Permission -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <!-- Call & Phone State Permissions -->
-    <uses-permission android:name="android.permission.CALL_PHONE" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
-
-    <!-- Contact Permissions -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
-
-    <!-- Network Permissions (Install-time) -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-
-    <!-- SMS Permissions -->
-    <uses-permission android:name="android.permission.READ_SMS" />
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <uses-permission android:name="android.permission.SEND_SMS" />
-
-    <!-- State & Media Storage Permissions -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-
-    <!-- Notification Permission -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- Optional hardware features for compatibility across devices -->
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <uses-feature android:name="android.hardware.telephony" android:required="false" />
-
-    <application
-        android:allowBackup="true"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
-        android:roundIcon="@mipmap/ic_launcher_round"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="\${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-    </application>
-</manifest>`;
-
   const copyManifest = () => {
-    navigator.clipboard.writeText(rawManifestXml);
+    navigator.clipboard.writeText(COMPANION_MANIFEST_XML);
     setCopiedManifest(true);
     setTimeout(() => setCopiedManifest(false), 2000);
   };
 
-  const handleRunDiagnosticProbe = () => {
+  const handleRunDiagnosticProbe = async () => {
     setIsProbing(true);
-    setProbeSuccessMessage(null);
-    setTimeout(() => {
-      setIsProbing(false);
+    setProbeResult(null);
+    try {
+      const status = await api.childStatus(child.id);
       const now = new Date().toLocaleTimeString();
-      setProbeSuccessMessage(`Probe completed at ${now}: All 10 Android subsystems responding normally.`);
+      const stateLabel = status.paired ? (status.isOnline ? 'ONLINE' : 'paired, offline') : 'not paired';
+      const acked = status.policyAckedVersion === null ? 'no ack yet' : `device acked v${status.policyAckedVersion}`;
 
-      // Add a probe audit event
+      setProbeResult({
+        ok: true,
+        text: `Server probe OK at ${now}: device ${stateLabel}, ${status.heartbeatCount} heartbeat(s), policy v${status.policyVersion} (${acked}).`,
+      });
+
       const newEvent: PermissionAccessEvent = {
         id: `evt-${Date.now()}`,
         timestamp: `Today, ${now}`,
-        subsystem: 'System Diagnostic Probe',
-        permission: 'ALL_SUBSYSTEMS_PROBED',
+        subsystem: 'Sync Engine',
+        permission: 'SERVER_PROBE',
         triggerApp: 'Parent Dashboard Probe',
-        actionTaken: 'Allowed by Policy',
-        details: `Diagnostic verification probe roundtrip: 10/10 subsystems synchronized with ${child.deviceName}`,
+        actionTaken: 'Audited',
+        details: `GET /api/children/${child.id}/status → ${stateLabel}, policy v${status.policyVersion}, ${acked}`,
       };
       setAuditLogs((prev) => [newEvent, ...prev]);
 
-      // Update sync times
       setPermissionGroups((prev) =>
         prev.map((g) => ({
           ...g,
-          lastSyncTime: 'Just now',
-          syncHealthPercent: g.id === 'audio' ? 85 : Math.min(100, g.syncHealthPercent + 2),
+          lastSyncTime: status.lastSeenAt ? formatLastSeen(status.lastSeenAt) : 'Never',
+          syncHealthPercent: status.isOnline ? Math.min(100, g.syncHealthPercent + 2) : Math.min(g.syncHealthPercent, 40),
         }))
       );
-    }, 1000);
+    } catch (error) {
+      const code = error instanceof ApiClientError ? error.code : 'network_error';
+      setProbeResult({ ok: false, text: `Probe failed (${code}): ${describeApiError(error)}` });
+    } finally {
+      setIsProbing(false);
+    }
   };
 
   // RFC 4180 CSV export
@@ -411,6 +274,10 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         return <Mic className="w-5 h-5 text-pink-400" />;
       case 'HardDrive':
         return <HardDrive className="w-5 h-5 text-slate-300" />;
+      case 'Clock':
+        return <Clock className="w-5 h-5 text-emerald-400" />;
+      case 'RefreshCw':
+        return <RefreshCw className="w-5 h-5 text-teal-400" />;
       default:
         return <ShieldAlert className="w-5 h-5 text-teal-400" />;
     }
@@ -430,7 +297,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
               Companion Device Permissions & Sync Readiness
             </h2>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              10 Subsystems Linked
+              8 Compliant Subsystems
             </span>
           </div>
           <p className="text-xs text-slate-400">
@@ -459,10 +326,20 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         </div>
       </div>
 
-      {probeSuccessMessage && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-300 flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-          <span>{probeSuccessMessage}</span>
+      {probeResult && (
+        <div
+          className={`p-3 rounded-xl text-xs flex items-center gap-2 animate-in fade-in border ${
+            probeResult.ok
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+          }`}
+        >
+          {probeResult.ok ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          )}
+          <span>{probeResult.text}</span>
         </div>
       )}
 
@@ -487,22 +364,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         </div>
       </div>
 
-      {/* FCM Remote Push Sync History */}
-      <SyncHistory
-        child={child}
-        events={syncHistory}
-        onTriggerManualSync={onTriggerManualSync}
-        onRetrySync={onRetrySync}
-        onClearHistory={onClearSyncHistory}
-      />
-
-      {/* Android Companion APK Project Builder */}
-      <AndroidApkBuilder
-        defaultPairingCode={child.pairingCode}
-        defaultChildName={child.name}
-      />
-
-      {/* 10 Subsystem Cards Grid */}
+      {/* Subsystem Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {permissionGroups.map((group) => {
           return (
@@ -610,14 +472,14 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
 
         {showFullXml ? (
           <pre className="bg-slate-950 p-4 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto border border-slate-800 max-h-96">
-            {rawManifestXml}
+            {COMPANION_MANIFEST_XML}
           </pre>
         ) : (
           <div
             onClick={() => setShowFullXml(true)}
             className="bg-slate-950 p-3 rounded-xl text-[11px] font-mono text-slate-400 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors flex items-center justify-between"
           >
-            <span>&lt;manifest ... 10 Subsystems &amp; FileProvider declared &gt;</span>
+            <span>&lt;manifest ... trimmed permissions + lock activity + dataSync service &gt;</span>
             <span className="text-teal-400 text-xs">Click to inspect full XML</span>
           </div>
         )}
