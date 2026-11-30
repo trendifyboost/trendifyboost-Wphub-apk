@@ -1,0 +1,6 @@
+{
+  "name": "FamilyGuard Parental Control",
+  "description": "Comprehensive parental control web app for managing screen time, app limits, content filtering, geofenced safe zones, and child device pairing.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
