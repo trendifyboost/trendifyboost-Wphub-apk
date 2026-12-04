@@ -240,6 +240,69 @@ test('REST + WebSocket pairing flow', async (t) => {
     assert.equal(status.body.policyVersion, 2);
   });
 
+  await t.test('remote commands queue, deliver to device, acknowledge, and broadcast over websocket', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const feed = eventFeed(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const snap = await feed.next();
+    assert.equal(snap.type, 'snapshot');
+
+    const queued = await call(
+      '/api/children/child-1/commands',
+      jsonInit({ action: 'send_message', payload: { message: 'Dinner is ready' } })
+    );
+    assert.equal(queued.status, 201);
+    assert.equal(queued.body.command.status, 'queued');
+    assert.equal(queued.body.command.action, 'send_message');
+    const cmdId = queued.body.command.id as string;
+
+    const queuedEvt = await feed.next();
+    assert.equal(queuedEvt.type, 'command.queued');
+
+    const unauthorizedPull = await call('/api/device/commands');
+    assert.equal(unauthorizedPull.status, 401);
+
+    const pulled = await call('/api/device/commands', {
+      headers: { authorization: `Bearer ${deviceToken}` },
+    });
+    assert.equal(pulled.status, 200);
+    assert.equal(pulled.body.commands.length, 1);
+    assert.equal(pulled.body.commands[0].id, cmdId);
+    assert.equal(pulled.body.commands[0].status, 'delivered');
+
+    const deliveredEvt = await feed.next();
+    assert.equal(deliveredEvt.type, 'command.updated');
+
+    const acked = await call(`/api/device/commands/${cmdId}/ack`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${deviceToken}` },
+      body: JSON.stringify({ status: 'executed', resultMessage: 'Displayed notice on screen' }),
+    });
+    assert.equal(acked.status, 200);
+    assert.equal(acked.body.command.status, 'executed');
+
+    const ackEvt = await feed.next();
+    assert.equal(ackEvt.type, 'command.updated');
+
+    const second = await call('/api/children/child-1/commands', jsonInit({ action: 'ring_alarm', payload: { durationSeconds: 20 } }));
+    assert.equal(second.status, 201);
+    await feed.next();
+
+    const cancelled = await call(`/api/children/child-1/commands/${second.body.command.id}/cancel`, {
+      method: 'POST',
+    });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.command.status, 'cancelled');
+
+    const invalid = await call('/api/children/child-1/commands', jsonInit({ action: 'exec_shell' }));
+    assert.equal(invalid.status, 400);
+
+    ws.close();
+  });
+
   await t.test('unpair revokes the device token', async () => {
     const unpaired = await call('/api/device/unpair', {
       method: 'POST',

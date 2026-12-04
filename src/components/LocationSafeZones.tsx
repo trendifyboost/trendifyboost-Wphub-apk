@@ -44,6 +44,8 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
     setTimeout(() => setIsLocating(false), 1200);
   };
 
+  const hasGpsFix = child.location.accuracyMeters > 0;
+
   const handleCreateZone = (e: React.FormEvent) => {
     e.preventDefault();
     if (!zoneName.trim()) return;
@@ -51,9 +53,9 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
     const newZone: SafeZone = {
       id: `zone-${Date.now()}`,
       name: zoneName.trim(),
-      address: zoneAddress.trim() || `${zoneName.trim()}, Dhaka`,
-      lat: child.location.lat + (Math.random() - 0.5) * 0.01,
-      lng: child.location.lng + (Math.random() - 0.5) * 0.01,
+      address: zoneAddress.trim() || zoneName.trim(),
+      lat: child.location.lat,
+      lng: child.location.lng,
       radiusMeters: zoneRadius,
       color: zoneColor,
       alertOnEntry: alertEntry,
@@ -106,9 +108,16 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-hidden">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Live Satellite & Grid</span>
-            <span className="flex items-center gap-1 text-xs text-emerald-400 font-mono bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
-              <Radio className="w-3 h-3 animate-pulse" /> GPS Signal Strong (±{child.location.accuracyMeters}m)
+            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Live Location Status</span>
+            <span
+              className={`flex items-center gap-1 text-xs font-mono px-2 py-0.5 rounded border ${
+                hasGpsFix
+                  ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+                  : 'text-slate-400 bg-slate-800/60 border-slate-700'
+              }`}
+            >
+              <Radio className="w-3 h-3" />{' '}
+              {hasGpsFix ? `GPS Fix (±${child.location.accuracyMeters}m)` : 'Awaiting GPS telemetry'}
             </span>
           </div>
           <span className="text-xs text-slate-400">
@@ -175,7 +184,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
             <div className="mt-2 bg-slate-900/90 backdrop-blur-md px-3 py-1 rounded-xl border border-slate-700 shadow-xl text-center">
               <span className="text-xs font-bold text-white block">{child.name}</span>
               <span className="text-[10px] text-emerald-400 font-medium">
-                {currentZone ? `Inside ${currentZone.name}` : 'En Route'}
+                {currentZone ? `Inside ${currentZone.name}` : hasGpsFix ? 'Outside Safe Zones' : 'Waiting for GPS'}
               </span>
             </div>
           </div>
@@ -186,8 +195,10 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
               <Compass className="w-4 h-4 text-teal-400" />
               <span>{child.location.address}</span>
             </div>
-            <div className="text-[10px] font-mono text-slate-400">
-              Coordinates: {child.location.lat.toFixed(4)}° N, {child.location.lng.toFixed(4)}° E
+            <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+              {hasGpsFix
+                ? `Coordinates: ${Math.abs(child.location.lat).toFixed(4)}° ${child.location.lat >= 0 ? 'N' : 'S'}, ${Math.abs(child.location.lng).toFixed(4)}° ${child.location.lng >= 0 ? 'E' : 'W'}`
+                : 'Coordinates will appear after the Android companion sends a GPS heartbeat'}
             </div>
           </div>
         </div>
@@ -274,7 +285,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Street Address</label>
                 <input
                   type="text"
-                  placeholder="e.g. Sector 4, Uttara, Dhaka"
+                  placeholder="Enter street address or landmark"
                   value={zoneAddress}
                   onChange={(e) => setZoneAddress(e.target.value)}
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"

@@ -19,6 +19,7 @@ import {
   requireString,
 } from '../lib/validate';
 import { assertPairingUsable, findChildByPairingCode } from '../services/pairing';
+import { acknowledgeCommand, countPendingCommands, pullPendingCommands } from '../services/commands';
 import { toPolicyDto } from '../services/policy';
 
 export interface DeviceRouteDeps {
@@ -190,8 +191,41 @@ export function createDeviceRoutes({
       serverTime: new Date(now()).toISOString(),
       policyVersion: child.policy.version,
       policyStale: (policyVersionApplied ?? -1) < child.policy.version,
+      pendingCommandCount: countPendingCommands(child),
     };
     res.json(response);
+  });
+
+  router.get('/commands', auth, (req, res) => {
+    const child = store.read().children[req.device!.childId];
+    const { pending, newlyDelivered } = pullPendingCommands({ store, child, now });
+    for (const cmd of newlyDelivered) {
+      hub.broadcast({ type: 'command.updated', childId: child.childId, command: cmd });
+    }
+    res.json({
+      serverTime: new Date(now()).toISOString(),
+      commands: pending,
+    });
+  });
+
+  router.post('/commands/:commandId/ack', auth, (req, res) => {
+    const body = asObject(req.body);
+    const status = requireString(body, 'status', { max: 20 });
+    if (status !== 'executed' && status !== 'failed') {
+      throw badRequest('"status" must be "executed" or "failed"');
+    }
+    const resultMessage = optionalString(body, 'resultMessage', { max: 200 }) ?? null;
+    const child = store.read().children[req.device!.childId];
+    const command = acknowledgeCommand({
+      store,
+      child,
+      commandId: req.params.commandId,
+      status,
+      resultMessage,
+      now,
+    });
+    hub.broadcast({ type: 'command.updated', childId: child.childId, command });
+    res.json({ ok: true, command });
   });
 
   router.post('/unpair', auth, (req, res) => {

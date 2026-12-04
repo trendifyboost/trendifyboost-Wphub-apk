@@ -16,6 +16,7 @@ import { asObject, optionalNumber, optionalString, requireBoolean, requireNumber
 import { parseAppLimits, parseSchedule, parseWebFilters } from '../lib/policyPayload';
 import { createDefaultPolicy } from '../services/policy';
 import { issuePairingCode } from '../services/pairing';
+import { cancelCommand, enqueueCommand, listCommands, parseRemoteCommandInput } from '../services/commands';
 import { toChildStatus, toServerChildView } from '../services/views';
 
 export interface DashboardRouteDeps {
@@ -160,6 +161,31 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
   router.get('/children/:childId/status', (req, res) => {
     const child = requireChild(req.params.childId);
     res.json(toChildStatus(child, presence.isOnline(child)));
+  });
+
+  router.get('/children/:childId/commands', (req, res) => {
+    const child = requireChild(req.params.childId);
+    res.json({ childId: child.childId, commands: listCommands(child) });
+  });
+
+  router.post('/children/:childId/commands', (req, res) => {
+    const child = requireChild(req.params.childId);
+    const { action, payload } = parseRemoteCommandInput(req.body);
+    const command = enqueueCommand({ store, child, action, payload, now });
+    hub.broadcast({ type: 'command.queued', childId: child.childId, command });
+    res.status(201).json({ command });
+  });
+
+  router.post('/children/:childId/commands/:commandId/cancel', (req, res) => {
+    const child = requireChild(req.params.childId);
+    const command = cancelCommand({
+      store,
+      child,
+      commandId: req.params.commandId,
+      now,
+    });
+    hub.broadcast({ type: 'command.updated', childId: child.childId, command });
+    res.json({ command });
   });
 
   router.post('/dashboard/reset', (req, res) => {

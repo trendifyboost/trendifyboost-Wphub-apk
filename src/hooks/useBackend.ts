@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ServerChildView, WsEvent } from '../../shared/api';
+import type { RemoteCommandDto, ServerChildView, WsEvent } from '../../shared/api';
 import { api } from '../lib/apiClient';
 
 export type BackendStatus = 'connecting' | 'online' | 'offline';
@@ -7,16 +7,44 @@ export type BackendStatus = 'connecting' | 'online' | 'offline';
 export interface BackendState {
   status: BackendStatus;
   serverChildren: Record<string, ServerChildView>;
+  serverCommands: Record<string, RemoteCommandDto[]>;
   lastEventAt: number | null;
+  setChildCommands: (childId: string, commands: RemoteCommandDto[]) => void;
+  upsertCommand: (command: RemoteCommandDto) => void;
+}
+
+function mergeCommandList(existing: RemoteCommandDto[], incoming: RemoteCommandDto): RemoteCommandDto[] {
+  const index = existing.findIndex((c) => c.id === incoming.id);
+  if (index === -1) {
+    return [incoming, ...existing].slice(0, 50);
+  }
+  const next = [...existing];
+  next[index] = incoming;
+  return next;
 }
 
 export function useBackend(): BackendState {
   const [status, setStatus] = useState<BackendStatus>('connecting');
   const [serverChildren, setServerChildren] = useState<Record<string, ServerChildView>>({});
+  const [serverCommands, setServerCommands] = useState<Record<string, RemoteCommandDto[]>>({});
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
   const childrenRef = useRef<Record<string, ServerChildView>>({});
+
+  const upsertCommand = (command: RemoteCommandDto): void => {
+    setServerCommands((prev) => ({
+      ...prev,
+      [command.childId]: mergeCommandList(prev[command.childId] ?? [], command),
+    }));
+  };
+
+  const setChildCommands = (childId: string, commands: RemoteCommandDto[]): void => {
+    setServerCommands((prev) => ({
+      ...prev,
+      [childId]: commands,
+    }));
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -70,6 +98,10 @@ export function useBackend(): BackendState {
           break;
         case 'policy.updated':
           patch(event.childId, { policyVersion: event.policyVersion });
+          break;
+        case 'command.queued':
+        case 'command.updated':
+          upsertCommand(event.command);
           break;
         default:
           break;
@@ -145,5 +177,5 @@ export function useBackend(): BackendState {
     };
   }, []);
 
-  return { status, serverChildren, lastEventAt };
+  return { status, serverChildren, serverCommands, lastEventAt, setChildCommands, upsertCommand };
 }

@@ -114,7 +114,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   {offline ? 'Bridge offline' : status ? STATE_LABEL[status.state] : 'Checking…'}
                 </span>
               </h2>
-              <p className="text-xs text-slate-400">Live link over USB (adb) — separate from the simulated policies</p>
+              <p className="text-xs text-slate-400">Live link over USB (adb) — alongside cloud remote policies</p>
             </div>
           </div>
           <button
@@ -331,7 +331,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                     Stop current app
                   </button>
                   <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
-                    Commands are sent straight to the phone over USB (adb). They are independent of the simulated parental policies.
+                    Commands are sent straight to the phone over USB (adb) alongside cloud companion policies.
                     {status.updatedAt ? ` · Updated ${new Date(status.updatedAt).toLocaleTimeString()}` : ''}
                   </p>
                 </div>

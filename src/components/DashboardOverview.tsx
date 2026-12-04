@@ -34,8 +34,7 @@ interface DashboardOverviewProps {
   onAddBonusMinutes: (childId: string, minutes: number) => void;
   onApproveRequest: (requestId: string, minutes: number) => void;
   onRejectRequest: (requestId: string) => void;
-  onNavigateTab: (tab: 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts') => void;
-  onOpenSimulator: () => void;
+  onNavigateTab: (tab: 'remote' | 'apk' | 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts') => void;
   onRegeneratePairingCode?: (childId: string) => Promise<string> | void;
 }
 
@@ -51,7 +50,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onApproveRequest,
   onRejectRequest,
   onNavigateTab,
-  onOpenSimulator,
   onRegeneratePairingCode,
 }) => {
   const [copiedCode, setCopiedCode] = React.useState(false);
@@ -156,17 +154,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <Smartphone className="w-3.5 h-3.5 text-slate-400" />
                   <span className="text-slate-200">{child.deviceModel}</span>
                 </span>
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1 font-mono tabular-nums">
                   {child.isCharging ? (
                     <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
                   ) : (
                     <Battery className="w-3.5 h-3.5 text-slate-400" />
                   )}
-                  <span>{child.batteryLevel}%</span>
+                  <span>{child.batteryLevel > 0 ? `${child.batteryLevel}%` : '—'}</span>
                 </span>
                 <span className="flex items-center gap-1">
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Wi-Fi Connected</span>
+                  <Wifi className={`w-3.5 h-3.5 ${child.isOnline ? 'text-emerald-400' : 'text-slate-500'}`} />
+                  <span>{child.isOnline ? 'Connected' : 'Offline'}</span>
                 </span>
                 <span className="flex items-center gap-1 text-slate-400">
                   <MapPin className="w-3.5 h-3.5 text-rose-400" />
@@ -303,14 +301,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <span>+30m</span>
             </button>
 
-            {/* Test in Simulator */}
             <button
-              onClick={onOpenSimulator}
-              className="flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors"
-              title="Open Child Phone Simulator"
+              onClick={() => onNavigateTab('remote')}
+              className="flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
+              title="Open Remote Android Control"
             >
               <Smartphone className="w-4 h-4" />
-              <span>Test Device</span>
+              <span>Remote Control</span>
             </button>
           </div>
         </div>
@@ -516,11 +513,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <div>
                 <span className="text-base font-bold text-white">
-                  {currentSafeZone ? currentSafeZone.name : 'Out of Geofence'}
+                  {currentSafeZone
+                    ? currentSafeZone.name
+                    : child.location.accuracyMeters > 0
+                      ? 'Out of Geofence'
+                      : 'Awaiting GPS'}
                 </span>
                 <p className="text-xs text-slate-400 mt-0.5">{child.location.address}</p>
-                <span className="inline-block mt-1 text-[11px] font-medium text-emerald-400">
-                  Updated {child.location.updatedTime} (±{child.location.accuracyMeters}m)
+                <span className="inline-block mt-1 text-[11px] font-medium text-emerald-400 font-mono tabular-nums">
+                  {child.location.accuracyMeters > 0
+                    ? `Updated ${child.location.updatedTime} (±${child.location.accuracyMeters}m)`
+                    : child.location.updatedTime}
                 </span>
               </div>
             </div>
@@ -528,13 +531,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {/* Stylized visual map pin radar */}
             <div className="mt-4 h-24 bg-slate-800/80 rounded-xl border border-slate-700/60 relative overflow-hidden flex items-center justify-center">
               <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:12px_12px]" />
-              <div className="w-16 h-16 rounded-full border border-emerald-500/40 flex items-center justify-center animate-ping absolute" />
               <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500 flex items-center justify-center z-10 shadow-lg shadow-emerald-500/30">
                 <MapPin className="w-5 h-5 text-emerald-400" />
               </div>
-              <span className="absolute bottom-1.5 text-[10px] text-slate-300 font-mono bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700">
-                {Math.abs(child.location.lat).toFixed(4)}° {child.location.lat >= 0 ? 'N' : 'S'},{' '}
-                {Math.abs(child.location.lng).toFixed(4)}° {child.location.lng >= 0 ? 'E' : 'W'}
+              <span className="absolute bottom-1.5 text-[10px] text-slate-300 font-mono tabular-nums bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700">
+                {child.location.accuracyMeters > 0
+                  ? `${Math.abs(child.location.lat).toFixed(4)}° ${child.location.lat >= 0 ? 'N' : 'S'}, ${Math.abs(child.location.lng).toFixed(4)}° ${child.location.lng >= 0 ? 'E' : 'W'}`
+                  : 'Waiting for GPS telemetry'}
               </span>
             </div>
           </div>

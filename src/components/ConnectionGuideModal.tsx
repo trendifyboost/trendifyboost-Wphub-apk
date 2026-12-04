@@ -307,9 +307,9 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
   "childId": "${childId || 'child-1730000000000'}",
   "name": "${childName}",
   "deviceName": "Kid's Phone",
-  "deviceModel": "itel S24 (Android 13)",
+  "deviceModel": "Android Device",
   "dailyLimitMinutes": 150,
-  "timezone": "Asia/Dhaka"
+  "timezone": "UTC"
 }
 
 // 201 Created
@@ -343,7 +343,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
   "dailyLimitMinutes": 150,
   "isInternetPaused": false,
   "isBedtimeActive": false,
-  "timezone": "Asia/Dhaka",
+  "timezone": "UTC",
   "schedule": { "weekdayLimitMinutes": 150, "weekendLimitMinutes": 240,
                 "bedtimeEnabled": true, "bedtimeStart": "21:30",
                 "bedtimeEnd": "07:00", "bedtimeDays": [0,1,2,3,4,5,6],
@@ -384,7 +384,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
 {
   "pairingCode": "${pairingCode || '482913'}",
   "deviceUid": "android_id_sha256",
-  "deviceModel": "itel S24",
+  "deviceModel": "Android Device",
   "osVersion": "Android 13",
   "appVersion": "1.0.0",
   "dryRun": false

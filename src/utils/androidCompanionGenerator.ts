@@ -823,14 +823,21 @@ class FcmPolicyService : FirebaseMessagingService() {
       path: `app/src/main/java/${pkgPath}/sync/PolicySyncWorker.kt`,
       category: 'Kotlin Source',
       language: 'kotlin',
-      description: 'WorkManager worker authenticating with Bearer token against GET /api/device/policy and POST /api/device/heartbeat',
+      description: 'WorkManager worker authenticating with Bearer token against /api/device/policy, /api/device/heartbeat, and /api/device/commands',
       content: `package ${safePkg}.sync
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.media.RingtoneManager
 import android.os.BatteryManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.work.*
 import ${safePkg}.BuildConfig
+import ${safePkg}.DeviceLockedActivity
 import ${safePkg}.data.PolicyRepository
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -862,15 +869,16 @@ class PolicySyncWorker(
             var appliedVersion = repo.loadPolicy().policyVersion
             client.newCall(policyReq).execute().use { res ->
                 if (res.isSuccessful) {
-                    val json = JSONObject(res.body?.string().orEmpty())
+                    val root = JSONObject(res.body?.string().orEmpty())
+                    val policyObj = root.optJSONObject("policy") ?: root
                     val current = repo.loadPolicy()
-                    appliedVersion = json.optInt("version", current.policyVersion)
-                    val scheduleObj = json.optJSONObject("schedule")
+                    appliedVersion = root.optInt("policyVersion", policyObj.optInt("version", current.policyVersion))
+                    val scheduleObj = policyObj.optJSONObject("schedule")
                     repo.savePolicy(
                         current.copy(
-                            dailyLimitMinutes = json.optInt("dailyLimitMinutes", current.dailyLimitMinutes),
-                            isBedtimeActive = json.optBoolean("isBedtimeActive", current.isBedtimeActive),
-                            isInternetPaused = json.optBoolean("isInternetPaused", current.isInternetPaused),
+                            dailyLimitMinutes = policyObj.optInt("dailyAllowanceMinutes", current.dailyLimitMinutes),
+                            isBedtimeActive = policyObj.optBoolean("bedtimeActive", current.isBedtimeActive),
+                            isInternetPaused = policyObj.optBoolean("internetPaused", current.isInternetPaused),
                             bedtimeStart = scheduleObj?.optString("bedtimeStart", current.bedtimeStart) ?: current.bedtimeStart,
                             bedtimeEnd = scheduleObj?.optString("bedtimeEnd", current.bedtimeEnd) ?: current.bedtimeEnd,
                             policyVersion = appliedVersion
@@ -879,7 +887,10 @@ class PolicySyncWorker(
                 }
             }
 
-            // 2. Push real usage + battery heartbeat
+            // 2. Pull and execute queued remote control commands
+            pollAndExecuteCommands(token, repo)
+
+            // 3. Push real usage + battery heartbeat
             val batteryManager = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             val batteryPct = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
             val todayUsageMinutes = queryTodayScreenTimeMinutes()
@@ -887,7 +898,7 @@ class PolicySyncWorker(
             val payload = JSONObject().apply {
                 put("batteryLevel", batteryPct.coerceIn(0, 100))
                 put("isCharging", batteryManager?.isCharging ?: false)
-                put("screenTimeTodayMinutes", todayUsageMinutes)
+                put("screenTimeMinutes", todayUsageMinutes)
                 put("policyVersionApplied", appliedVersion)
             }
 
@@ -902,6 +913,114 @@ class PolicySyncWorker(
         } catch (_: Exception) {
             Result.retry()
         }
+    }
+
+    private fun pollAndExecuteCommands(token: String, repo: PolicyRepository) {
+        val cmdReq = Request.Builder()
+            .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/commands")
+            .header("Authorization", "Bearer \$token")
+            .get()
+            .build()
+
+        client.newCall(cmdReq).execute().use { res ->
+            if (!res.isSuccessful) return
+            val root = JSONObject(res.body?.string().orEmpty())
+            val commands = root.optJSONArray("commands") ?: return
+
+            for (i in 0 until commands.length()) {
+                val cmd = commands.optJSONObject(i) ?: continue
+                val id = cmd.optString("id")
+                val action = cmd.optString("action")
+                val payload = cmd.optJSONObject("payload") ?: JSONObject()
+                if (id.isBlank() || action.isBlank()) continue
+
+                val (status, message) = executeRemoteAction(action, payload, repo)
+                acknowledgeCommand(token, id, status, message)
+            }
+        }
+    }
+
+    private fun executeRemoteAction(
+        action: String,
+        payload: JSONObject,
+        repo: PolicyRepository
+    ): Pair<String, String> {
+        val current = repo.loadPolicy()
+        return when (action) {
+            "lock_screen" -> {
+                repo.savePolicy(current.copy(isBedtimeActive = true))
+                val intent = Intent(applicationContext, DeviceLockedActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("REASON", "REMOTE_LOCK")
+                }
+                applicationContext.startActivity(intent)
+                "executed" to "Device screen locked"
+            }
+            "unlock_screen" -> {
+                repo.savePolicy(current.copy(isBedtimeActive = false))
+                "executed" to "Remote lock released"
+            }
+            "pause_internet" -> {
+                repo.savePolicy(current.copy(isInternetPaused = true))
+                "executed" to "Internet paused via local firewall"
+            }
+            "resume_internet" -> {
+                repo.savePolicy(current.copy(isInternetPaused = false))
+                "executed" to "Internet access restored"
+            }
+            "ring_alarm" -> {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                RingtoneManager.getRingtone(applicationContext, uri)?.play()
+                val sec = payload.optInt("durationSeconds", 15)
+                "executed" to "Alarm triggered (\${sec}s)"
+            }
+            "send_message" -> {
+                val msg = payload.optString("message", "Message from Parent")
+                showParentNotice(msg)
+                "executed" to "Parent notice displayed"
+            }
+            "grant_bonus_time" -> {
+                val bonus = payload.optInt("bonusMinutes", 15)
+                repo.savePolicy(current.copy(dailyLimitMinutes = current.dailyLimitMinutes + bonus))
+                "executed" to "Added +\${bonus}m to daily limit"
+            }
+            "ping_location" -> "executed" to "Location refresh requested"
+            "force_sync" -> "executed" to "Policy synchronized"
+            else -> "failed" to "Unsupported action: \$action"
+        }
+    }
+
+    private fun showParentNotice(message: String) {
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channelId = "familyguard_parent_notices"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Parent Notices", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("FamilyGuard Parent Notice")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        nm.notify((System.currentTimeMillis() % 100_000).toInt(), notification)
+    }
+
+    private fun acknowledgeCommand(token: String, commandId: String, status: String, resultMessage: String) {
+        val body = JSONObject().apply {
+            put("status", status)
+            put("resultMessage", resultMessage)
+        }
+        val req = Request.Builder()
+            .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/commands/\$commandId/ack")
+            .header("Authorization", "Bearer \$token")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        runCatching { client.newCall(req).execute().close() }
     }
 
     private fun queryTodayScreenTimeMinutes(): Int {

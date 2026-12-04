@@ -138,6 +138,53 @@ export interface HeartbeatResponse {
   serverTime: string;
   policyVersion: number;
   policyStale: boolean;
+  pendingCommandCount: number;
+}
+
+export type RemoteCommandAction =
+  | 'lock_screen'
+  | 'unlock_screen'
+  | 'pause_internet'
+  | 'resume_internet'
+  | 'ring_alarm'
+  | 'ping_location'
+  | 'send_message'
+  | 'grant_bonus_time'
+  | 'force_sync';
+
+export type RemoteCommandStatus =
+  | 'queued'
+  | 'delivered'
+  | 'executed'
+  | 'failed'
+  | 'cancelled';
+
+export interface RemoteCommandPayload {
+  message?: string;
+  durationSeconds?: number;
+  bonusMinutes?: number;
+}
+
+export interface RemoteCommandDto {
+  id: string;
+  childId: string;
+  action: RemoteCommandAction;
+  payload: RemoteCommandPayload;
+  status: RemoteCommandStatus;
+  createdAt: string;
+  deliveredAt: string | null;
+  acknowledgedAt: string | null;
+  resultMessage: string | null;
+}
+
+export interface DispatchCommandRequest {
+  action: RemoteCommandAction;
+  payload?: RemoteCommandPayload;
+}
+
+export interface AckCommandRequest {
+  status: 'executed' | 'failed';
+  resultMessage?: string;
 }
 
 export interface ServerChildView {
@@ -223,5 +270,7 @@ export type WsEvent =
   | { type: 'device.offline'; childId: string; lastSeenAt: string | null }
   | { type: 'device.unpaired'; childId: string }
   | { type: 'policy.updated'; childId: string; policyVersion: number; updatedAt: string }
+  | { type: 'command.queued'; childId: string; command: RemoteCommandDto }
+  | { type: 'command.updated'; childId: string; command: RemoteCommandDto }
   | { type: 'pong' }
   | { type: 'error'; code: string; message: string };

@@ -1,4 +1,4 @@
-import type { PolicyAppLimit, PolicySchedule, PolicyWebFilters } from '../shared/api';
+import type { PolicyAppLimit, PolicySchedule, PolicyWebFilters, RemoteCommandDto } from '../shared/api';
 
 export interface StoredPolicy {
   version: number;
@@ -53,6 +53,7 @@ export interface StoredChild {
   lastSeenAt: string | null;
   policy: StoredPolicy;
   telemetry: StoredTelemetry;
+  commands?: RemoteCommandDto[];
 }
 
 export interface DbState {

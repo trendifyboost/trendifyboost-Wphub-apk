@@ -20,17 +20,9 @@ import {
   RemotePushSyncEvent,
 } from './types';
 import {
-  INITIAL_CHILDREN,
-  INITIAL_APPS,
-  INITIAL_WEB_FILTERS,
-  INITIAL_SCHEDULES,
-  INITIAL_SAFE_ZONES,
-  INITIAL_ALERTS,
-  INITIAL_TIME_REQUESTS,
-  INITIAL_SYNC_HISTORY,
   createDefaultSchedule,
   createDefaultWebFilter,
-} from './data/mockData';
+} from './data/defaults';
 import { Navbar } from './components/Navbar';
 import { DashboardOverview } from './components/DashboardOverview';
 import { ScreenTimeManager } from './components/ScreenTimeManager';
@@ -38,12 +30,14 @@ import { AppLimiter } from './components/AppLimiter';
 import { WebFilter } from './components/WebFilter';
 import { LocationSafeZones } from './components/LocationSafeZones';
 import { AlertsAndApprovals } from './components/AlertsAndApprovals';
-import { ChildDeviceSimulator } from './components/ChildDeviceSimulator';
 import { ConnectionGuideModal } from './components/ConnectionGuideModal';
 import { AddChildModal } from './components/AddChildModal';
 import { EmptyState } from './components/EmptyState';
 import { CompanionDeviceAudit } from './components/CompanionDeviceAudit';
 import { QuickActionsMenu } from './components/QuickActionsMenu';
+import { RemoteControlPanel } from './components/RemoteControlPanel';
+import { AndroidApkBuilder } from './components/AndroidApkBuilder';
+import type { RemoteCommandAction, RemoteCommandPayload } from '../shared/api';
 import {
   LayoutDashboard,
   Clock,
@@ -51,16 +45,16 @@ import {
   Globe,
   MapPin,
   Bell,
-  Smartphone,
   BookOpen,
   RotateCcw,
-  ShieldCheck,
   Cpu,
   WifiOff,
   CheckCircle2,
   Lock,
   Undo2,
   X,
+  Radio,
+  Package,
 } from 'lucide-react';
 
 interface ToastState {
@@ -73,8 +67,8 @@ interface ToastState {
 }
 
 export default function App() {
-  // Ensure legacy mock data is cleared from localStorage
-  if (typeof window !== 'undefined' && localStorage.getItem('familyguard_cleaned_v2') !== 'true') {
+  // Clear any legacy demo data from localStorage
+  if (typeof window !== 'undefined' && localStorage.getItem('familyguard_cleaned_v3') !== 'true') {
     localStorage.removeItem('familyguard_children');
     localStorage.removeItem('familyguard_apps');
     localStorage.removeItem('familyguard_webfilters');
@@ -82,13 +76,14 @@ export default function App() {
     localStorage.removeItem('familyguard_safezones');
     localStorage.removeItem('familyguard_alerts');
     localStorage.removeItem('familyguard_requests');
-    localStorage.setItem('familyguard_cleaned_v2', 'true');
+    localStorage.removeItem('familyguard_sync_history');
+    localStorage.setItem('familyguard_cleaned_v3', 'true');
   }
 
-  // Persistence state
+  // Persistence state (starts completely empty — no demo records)
   const [childrenList, setChildrenList] = useState<ChildProfile[]>(() => {
     const saved = localStorage.getItem('familyguard_children');
-    return saved ? JSON.parse(saved) : INITIAL_CHILDREN;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [activeChildId, setActiveChildId] = useState<string>(() => {
@@ -97,42 +92,45 @@ export default function App() {
 
   const [appsState, setAppsState] = useState<Record<string, AppLimit[]>>(() => {
     const saved = localStorage.getItem('familyguard_apps');
-    return saved ? JSON.parse(saved) : INITIAL_APPS;
+    return saved ? JSON.parse(saved) : {};
   });
 
   const [webFiltersState, setWebFiltersState] = useState<Record<string, WebFilterSettings>>(() => {
     const saved = localStorage.getItem('familyguard_webfilters');
-    return saved ? JSON.parse(saved) : INITIAL_WEB_FILTERS;
+    return saved ? JSON.parse(saved) : {};
   });
 
   const [schedulesState, setSchedulesState] = useState<Record<string, ScheduleSettings>>(() => {
     const saved = localStorage.getItem('familyguard_schedules');
-    return saved ? JSON.parse(saved) : INITIAL_SCHEDULES;
+    return saved ? JSON.parse(saved) : {};
   });
 
   const [safeZones, setSafeZones] = useState<SafeZone[]>(() => {
     const saved = localStorage.getItem('familyguard_safezones');
-    return saved ? JSON.parse(saved) : INITIAL_SAFE_ZONES;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [alerts, setAlerts] = useState<ActivityAlert[]>(() => {
     const saved = localStorage.getItem('familyguard_alerts');
-    return saved ? JSON.parse(saved) : INITIAL_ALERTS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [timeRequests, setTimeRequests] = useState<TimeRequest[]>(() => {
     const saved = localStorage.getItem('familyguard_requests');
-    return saved ? JSON.parse(saved) : INITIAL_TIME_REQUESTS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [syncHistory, setSyncHistory] = useState<RemotePushSyncEvent[]>(() => {
     const saved = localStorage.getItem('familyguard_sync_history');
-    return saved ? JSON.parse(saved) : INITIAL_SYNC_HISTORY;
+    return saved ? JSON.parse(saved) : [];
   });
 
   // Navigation & Modals
-  const [activeTab, setActiveTab] = useState<'overview' | 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts' | 'diagnostics'>('overview');
-  const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'remote' | 'apk' | 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts' | 'diagnostics'
+  >('overview');
+  const [isLoadingCommands, setIsLoadingCommands] = useState(false);
+  const [isApkModalOpen, setIsApkModalOpen] = useState(false);
   const [isPRDOpen, setIsPRDOpen] = useState(false);
   const [isAddChildOpen, setIsAddChildOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -249,7 +247,7 @@ export default function App() {
   const handleResetAllData = () => {
     if (window.confirm('Are you sure you want to clear all devices and reset data?')) {
       localStorage.clear();
-      localStorage.setItem('familyguard_cleaned_v2', 'true');
+      localStorage.setItem('familyguard_cleaned_v3', 'true');
       setChildrenList([]);
       setActiveChildId('');
       setAppsState({});
@@ -260,7 +258,7 @@ export default function App() {
       setTimeRequests([]);
       setSyncHistory([]);
       void api.resetDashboard().catch(() => undefined);
-      showToast('All local data wiped. System is clean.', { tone: 'info' });
+      showToast('All data wiped. System is clean.', { tone: 'info' });
     }
   };
 
@@ -300,14 +298,13 @@ export default function App() {
     }
   }, [backend.status, backend.serverChildren, childrenList]);
 
-  // Record FCM / Policy push history entry for Diagnostics
+  // Record real policy sync event with measured server round-trip latency
   const recordSyncEvent = (
     childId: string,
     policyCategory: RemotePushSyncEvent['policyCategory'],
     policyChange: string,
     payloadSummary?: string
   ) => {
-    const targetChild = childrenList.find((c) => c.id === childId);
     const timestamp = new Date().toLocaleString([], {
       month: 'short',
       day: 'numeric',
@@ -316,7 +313,7 @@ export default function App() {
       second: '2-digit',
     });
     const eventId = `sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const fcmMessageId = `fcm-${Math.random().toString(36).slice(2, 10)}`;
+    const fcmMessageId = `srv-${Date.now().toString(36)}`;
 
     const newEvent: RemotePushSyncEvent = {
       id: eventId,
@@ -331,15 +328,21 @@ export default function App() {
 
     setSyncHistory((prev) => [newEvent, ...prev].slice(0, 100));
 
-    if (!targetChild || (targetChild.isOnline && !targetChild.isInternetPaused)) {
-      const latency = 115 + Math.floor(Math.random() * 210);
-      window.setTimeout(() => {
-        setSyncHistory((prev) =>
-          prev.map((evt) =>
-            evt.id === eventId ? { ...evt, status: 'Success', deliveryLatencyMs: latency } : evt
-          )
-        );
-      }, 750);
+    if (backend.status === 'online') {
+      const startedAt = performance.now();
+      void api
+        .childStatus(childId)
+        .then(() => {
+          const latency = Math.max(1, Math.round(performance.now() - startedAt));
+          setSyncHistory((prev) =>
+            prev.map((evt) =>
+              evt.id === eventId ? { ...evt, status: 'Success', deliveryLatencyMs: latency } : evt
+            )
+          );
+        })
+        .catch(() => {
+          // Remains Pending until the profile registers with the server
+        });
     }
   };
 
@@ -495,23 +498,21 @@ export default function App() {
 
   const handleRefreshLocation = (childId: string) => {
     const target = childrenList.find((c) => c.id === childId);
-    setChildrenList((prev) =>
-      prev.map((c) => {
-        if (c.id === childId) {
-          return {
-            ...c,
-            location: {
-              ...c.location,
-              updatedTime: 'Just now',
-              accuracyMeters: 6,
-            },
-          };
-        }
-        return c;
-      })
-    );
-    playChime('success');
-    showToast(`GPS location refreshed for ${target?.name || activeChild?.name || 'device'} (±6m)`);
+    if (!target) return;
+    if (backend.status === 'online') {
+      void api
+        .sendCommand(childId, { action: 'ping_location' })
+        .then(({ command }) => {
+          backend.upsertCommand(command);
+          playChime('success');
+          showToast(`GPS ping queued for ${target.name}'s Android device.`, { tone: 'info' });
+        })
+        .catch((error) => {
+          showToast(describeApiError(error), { tone: 'warning' });
+        });
+    } else {
+      showToast('Server offline — cannot queue GPS ping.', { tone: 'warning' });
+    }
   };
 
   const handleApproveRequest = (requestId: string, minutes: number) => {
@@ -536,53 +537,6 @@ export default function App() {
       setAlerts((prev) => prev.filter((a) => a.childId !== activeChild.id));
       showToast('Cleared safety events for this child.');
     }
-  };
-
-  const handleRequestBonusTimeFromChild = (childId: string, appName: string, minutes: number, reason: string) => {
-    const newReq: TimeRequest = {
-      id: `req-${Date.now()}`,
-      childId,
-      appName,
-      requestedMinutes: minutes,
-      reason,
-      timestamp: 'Just now',
-      status: 'pending',
-    };
-    setTimeRequests((prev) => [newReq, ...prev]);
-    showToast(`Incoming screen time request from ${activeChild?.name}!`);
-    playChime('success');
-  };
-
-  const handleTriggerSos = (childId: string) => {
-    setChildrenList((prev) =>
-      prev.map((c) => {
-        if (c.id === childId) {
-          return {
-            ...c,
-            emergencySos: {
-              active: true,
-              timestamp: 'Just now',
-              message: 'Emergency SOS Alert triggered by child',
-              lat: c.location.lat,
-              lng: c.location.lng,
-            },
-          };
-        }
-        return c;
-      })
-    );
-
-    const sosAlert: ActivityAlert = {
-      id: `alert-${Date.now()}`,
-      childId,
-      timestamp: 'Just now',
-      type: 'sos',
-      severity: 'danger',
-      title: 'EMERGENCY SOS ALERT',
-      details: `${activeChild?.name || 'Child'} triggered an emergency distress alert on ${activeChild?.deviceName || 'device'}!`,
-    };
-    setAlerts((prev) => [sosAlert, ...prev]);
-    playChime('sos');
   };
 
   const handleDismissSos = () => {
@@ -675,34 +629,133 @@ export default function App() {
   };
 
   const handleRetrySync = (eventId: string) => {
-    const latency = 125 + Math.floor(Math.random() * 190);
-    window.setTimeout(() => {
-      setSyncHistory((prev) =>
-        prev.map((evt) =>
-          evt.id === eventId
-            ? {
-                ...evt,
-                status: 'Success',
-                deliveryLatencyMs: latency,
-                timestamp: new Date().toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                }),
-              }
-            : evt
-        )
-      );
-      showToast('FCM retry acknowledged by device.');
-    }, 650);
+    const existing = syncHistory.find((e) => e.id === eventId);
+    if (!existing) return;
+    const startedAt = performance.now();
+    void api
+      .sendCommand(existing.childId, { action: 'force_sync' })
+      .then(({ command }) => {
+        backend.upsertCommand(command);
+        const latency = Math.max(1, Math.round(performance.now() - startedAt));
+        setSyncHistory((prev) =>
+          prev.map((evt) =>
+            evt.id === eventId
+              ? {
+                  ...evt,
+                  status: 'Success',
+                  deliveryLatencyMs: latency,
+                  timestamp: new Date().toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  }),
+                }
+              : evt
+          )
+        );
+        showToast('Force-sync command queued on server.');
+      })
+      .catch((error) => {
+        showToast(describeApiError(error), { tone: 'warning' });
+      });
   };
 
   const handleClearSyncHistory = (childId: string) => {
     setSyncHistory((prev) => prev.filter((e) => e.childId !== childId));
     showToast('Cleared sync history for this device.', { tone: 'info' });
   };
+
+  const fetchCommandsForChild = async (childId: string) => {
+    if (!childId || backend.status === 'offline') return;
+    setIsLoadingCommands(true);
+    try {
+      const result = await api.listCommands(childId);
+      backend.setChildCommands(childId, result.commands);
+    } catch {
+      // Child may not be registered on the backend yet
+    } finally {
+      setIsLoadingCommands(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeChild?.id || backend.status !== 'online') return;
+    void fetchCommandsForChild(activeChild.id);
+  }, [activeChild?.id, backend.status]);
+
+  const ensureChildRegisteredOnServer = async (child: ChildProfile): Promise<void> => {
+    try {
+      await api.childStatus(child.id);
+    } catch {
+      await api.registerChild({
+        childId: child.id,
+        name: child.name,
+        deviceName: child.deviceName,
+        deviceModel: child.deviceModel,
+        osVersion: child.osVersion,
+        dailyLimitMinutes: child.dailyLimitMinutes,
+      });
+    }
+  };
+
+  const handleDispatchRemoteCommand = async (
+    childId: string,
+    action: RemoteCommandAction,
+    payload?: RemoteCommandPayload
+  ) => {
+    const target = childrenList.find((c) => c.id === childId);
+    if (!target) return;
+
+    try {
+      await ensureChildRegisteredOnServer(target);
+      const { command } = await api.sendCommand(childId, { action, payload });
+      backend.upsertCommand(command);
+
+      // Keep local dashboard state in sync for state-changing commands
+      if (action === 'lock_screen' && !target.isBedtimeActive) {
+        handleToggleBedtime(childId);
+      } else if (action === 'unlock_screen' && target.isBedtimeActive) {
+        handleToggleBedtime(childId);
+      } else if (action === 'pause_internet' && !target.isInternetPaused) {
+        handleTogglePauseInternet(childId);
+      } else if (action === 'resume_internet' && target.isInternetPaused) {
+        handleTogglePauseInternet(childId);
+      } else if (action === 'grant_bonus_time') {
+        handleAddBonusMinutes(childId, payload?.bonusMinutes ?? 15);
+      } else if (action === 'ping_location') {
+        handleRefreshLocation(childId);
+      } else if (action === 'force_sync') {
+        handleTriggerManualSync(childId);
+      } else if (action === 'ring_alarm') {
+        playChime('sos');
+        showToast(`Alarm command queued for ${target.name} (${payload?.durationSeconds ?? 15}s).`, {
+          tone: 'info',
+        });
+      } else if (action === 'send_message') {
+        playChime('success');
+        showToast(`Screen notice queued for ${target.name}.`, { tone: 'success' });
+      }
+    } catch (error) {
+      showToast(describeApiError(error), { tone: 'warning' });
+    }
+  };
+
+  const handleCancelRemoteCommand = async (childId: string, commandId: string) => {
+    try {
+      const { command } = await api.cancelCommand(childId, commandId);
+      backend.upsertCommand(command);
+      showToast('Remote command cancelled.', { tone: 'info' });
+    } catch (error) {
+      showToast(describeApiError(error), { tone: 'warning' });
+    }
+  };
+
+  const activeChildCommands = activeChild ? backend.serverCommands[activeChild.id] ?? [] : [];
+  const pendingCommandsCount = activeChildCommands.filter(
+    (c) => c.status === 'queued' || c.status === 'delivered'
+  ).length;
 
   const pendingRequestsCount = activeChild
     ? timeRequests.filter((r) => r.childId === activeChild.id && r.status === 'pending').length
@@ -768,12 +821,11 @@ export default function App() {
         activeChildId={activeChildId}
         onSelectChild={setActiveChildId}
         onOpenAddChild={() => setIsAddChildOpen(true)}
-        onOpenSimulator={() => {
+        onOpenBuildApk={() => {
           if (childrenList.length === 0) {
-            setIsAddChildOpen(true);
-            showToast('Please pair or add a child profile first.');
+            setIsApkModalOpen(true);
           } else {
-            setIsSimulatorOpen(true);
+            setActiveTab('apk');
           }
         }}
         onOpenPRD={() => setIsPRDOpen(true)}
@@ -788,8 +840,8 @@ export default function App() {
           <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3 text-xs text-amber-200">
             <WifiOff className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-400" />
             <div>
-              <span className="font-bold">Pairing server offline.</span> The dashboard is working from local data only —
-              new pairing codes, device telemetry and policy pushes are paused. Start it with{' '}
+              <span className="font-bold">Pairing server offline.</span> New pairing codes, remote commands, and device
+              telemetry are paused. Start it with{' '}
               <code className="font-mono bg-slate-900/60 px-1 rounded">npm run dev</code>.
             </div>
           </div>
@@ -797,6 +849,7 @@ export default function App() {
         {childrenList.length === 0 ? (
           <EmptyState
             onOpenAddChild={() => setIsAddChildOpen(true)}
+            onOpenBuildApk={() => setIsApkModalOpen(true)}
             onOpenPRD={() => setIsPRDOpen(true)}
           />
         ) : (
@@ -806,6 +859,14 @@ export default function App() {
               <div className="flex items-center gap-1.5 overflow-x-auto">
                 {[
                   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+                  {
+                    id: 'remote',
+                    label: 'Remote Control',
+                    icon: Radio,
+                    badge: pendingCommandsCount > 0 ? `${pendingCommandsCount} Queued` : undefined,
+                    badgeColor: 'bg-teal-500/20 text-teal-300 border border-teal-500/30',
+                  },
+                  { id: 'apk', label: 'Build Android App', icon: Package },
                   { id: 'screentime', label: 'Screen Time & Bedtime', icon: Clock },
                   { id: 'apps', label: 'App Limits', icon: Gamepad2, badge: activeApps.length },
                   { id: 'webfilter', label: 'Web Filtering', icon: Globe },
@@ -830,7 +891,7 @@ export default function App() {
                   return (
                     <button
                       key={tab.id}
-                      onClick={() => setActiveTab(tab.id as any)}
+                      onClick={() => setActiveTab(tab.id as typeof activeTab)}
                       className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all whitespace-nowrap ${
                         isActive
                           ? 'bg-slate-800 text-white shadow-sm ring-1 ring-slate-700 font-semibold'
@@ -839,7 +900,7 @@ export default function App() {
                     >
                       <Icon className={`w-4 h-4 ${isActive ? 'text-teal-400' : 'text-slate-400'}`} />
                       <span>{tab.label}</span>
-                      {tab.badge && (
+                      {tab.badge !== undefined && tab.badge !== 0 && (
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                             tab.badgeColor || 'bg-slate-700 text-slate-300'
@@ -856,8 +917,8 @@ export default function App() {
               {/* Reset Data Button */}
               <button
                 onClick={handleResetAllData}
-                title="Wipe Local Data"
-                className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-850 rounded-xl transition-colors flex items-center gap-1 text-xs"
+                title="Wipe All Data"
+                className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-850 rounded-xl transition-colors flex items-center gap-1 text-xs shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">Reset</span>
@@ -879,8 +940,29 @@ export default function App() {
                   onApproveRequest={handleApproveRequest}
                   onRejectRequest={handleRejectRequest}
                   onNavigateTab={(tab) => setActiveTab(tab)}
-                  onOpenSimulator={() => setIsSimulatorOpen(true)}
                   onRegeneratePairingCode={handleRegeneratePairingCode}
+                />
+              )}
+
+              {activeTab === 'remote' && activeChild && (
+                <RemoteControlPanel
+                  child={activeChild}
+                  isPaired={Boolean(backend.serverChildren[activeChild.id]?.paired)}
+                  commands={activeChildCommands}
+                  isLoading={isLoadingCommands}
+                  serverOnline={backend.status !== 'offline'}
+                  onDispatchCommand={handleDispatchRemoteCommand}
+                  onCancelCommand={handleCancelRemoteCommand}
+                  onRefreshCommands={fetchCommandsForChild}
+                  onOpenBuildApk={() => setActiveTab('apk')}
+                  onOpenPRD={() => setIsPRDOpen(true)}
+                />
+              )}
+
+              {activeTab === 'apk' && activeChild && (
+                <AndroidApkBuilder
+                  defaultPairingCode={activeChild.pairingCode || ''}
+                  defaultChildName={activeChild.name}
                 />
               )}
 
@@ -957,45 +1039,46 @@ export default function App() {
         />
       )}
 
-      {/* Floating Bottom-Right Actions for Quick Testing */}
+      {/* Floating Bottom-Right Guide Shortcut */}
       <div className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
         <button
           onClick={() => setIsPRDOpen(true)}
           className="min-h-[44px] bg-slate-900/90 backdrop-blur-md hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-700 px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-lg transition-all flex items-center gap-1.5 whitespace-nowrap"
         >
           <BookOpen className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="hidden md:inline">PRD & Connection Guide</span>
-        </button>
-
-        <button
-          onClick={() => {
-            if (childrenList.length === 0) {
-              setIsAddChildOpen(true);
-              showToast('Please pair or add a child profile first.', { tone: 'info' });
-            } else {
-              setIsSimulatorOpen(true);
-            }
-          }}
-          className="min-h-[44px] bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-slate-950 font-bold px-4 py-2 rounded-2xl text-xs shadow-xl shadow-teal-500/20 transition-all flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
-        >
-          <Smartphone className="w-4 h-4 shrink-0" />
-          <span className="hidden sm:inline">Launch Child Phone Simulator</span>
-          <span className="sm:hidden">Simulator</span>
+          <span className="hidden md:inline">Connection Guide &amp; API</span>
         </button>
       </div>
 
-      {/* Modals */}
-      <ChildDeviceSimulator
-        isOpen={isSimulatorOpen}
-        onClose={() => setIsSimulatorOpen(false)}
-        child={activeChild}
-        apps={activeApps}
-        webFilter={activeWebFilter}
-        schedule={activeSchedule}
-        onRequestBonusTime={handleRequestBonusTimeFromChild}
-        onTriggerSos={handleTriggerSos}
-      />
+      {/* Standalone Android Companion Builder Modal (when opened from EmptyState) */}
+      {isApkModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Package className="w-5 h-5 text-teal-400" />
+                <h2 className="text-base font-bold text-white">Build Android Companion App</h2>
+              </div>
+              <button
+                onClick={() => setIsApkModalOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto">
+              <AndroidApkBuilder
+                defaultPairingCode={activeChild?.pairingCode || ''}
+                defaultChildName={activeChild?.name || 'Child Device'}
+                compact
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
+      {/* Modals */}
       <ConnectionGuideModal
         isOpen={isPRDOpen}
         onClose={() => setIsPRDOpen(false)}

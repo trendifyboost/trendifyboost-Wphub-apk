@@ -36,10 +36,10 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [age, setAge] = useState(10);
-  const [grade, setGrade] = useState('5th Grade');
-  const [deviceName, setDeviceName] = useState("Kid's Phone");
-  const [deviceModel, setDeviceModel] = useState('itel S24 (Android 13)');
-  const [dailyLimit, setDailyLimit] = useState(150); // 2h 30m
+  const [grade, setGrade] = useState('');
+  const [deviceName, setDeviceName] = useState('');
+  const [deviceModel, setDeviceModel] = useState('');
+  const [dailyLimit, setDailyLimit] = useState(120);
 
   if (!isOpen) return null;
 
@@ -52,22 +52,22 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
       id: `child-${Date.now()}`,
       name: trimmedName,
       age: Number(age),
-      grade: grade.trim(),
+      grade: grade.trim() || 'Student',
       avatar: buildInitialsAvatar(trimmedName),
-      deviceName: deviceName.trim(),
-      deviceModel: deviceModel.trim(),
-      osVersion: 'Android 13 / itel OS',
-      batteryLevel: 92,
+      deviceName: deviceName.trim() || `${trimmedName}'s Android`,
+      deviceModel: deviceModel.trim() || 'Awaiting Android device',
+      osVersion: 'Awaiting pairing',
+      batteryLevel: 0,
       isCharging: false,
       isOnline: false,
       lastSeen: 'Not paired yet',
       currentStatus: 'offline',
       location: {
-        lat: 23.8103,
-        lng: 90.4125,
-        address: 'Banani, Dhaka',
-        updatedTime: 'Just now',
-        accuracyMeters: 10,
+        lat: 0,
+        lng: 0,
+        address: 'Waiting for GPS telemetry',
+        updatedTime: 'Not reported yet',
+        accuracyMeters: 0,
       },
       screenTimeTodayMinutes: 0,
       dailyLimitMinutes: dailyLimit,
@@ -80,10 +80,10 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
     onAddChild(newChild);
     setName('');
     setAge(10);
-    setGrade('5th Grade');
-    setDeviceName("Kid's Phone");
-    setDeviceModel('itel S24 (Android 13)');
-    setDailyLimit(150);
+    setGrade('');
+    setDeviceName('');
+    setDeviceModel('');
+    setDailyLimit(120);
     onClose();
   };
 
@@ -102,11 +102,11 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block text-slate-300 font-semibold mb-1">Child's Name</label>
+            <label className="block text-slate-300 font-semibold mb-1">Child&apos;s Name</label>
             <input
               type="text"
               required
-              placeholder="e.g. Aryan, Zara, Rayan"
+              placeholder="Enter child's name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
@@ -126,10 +126,10 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">School Grade</label>
+              <label className="block text-slate-300 font-semibold mb-1">School Grade (Optional)</label>
               <input
                 type="text"
-                placeholder="e.g. 5th Grade"
+                placeholder="e.g. Grade 5"
                 value={grade}
                 onChange={(e) => setGrade(e.target.value)}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
@@ -139,18 +139,20 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">Device Label</label>
+              <label className="block text-slate-300 font-semibold mb-1">Device Label (Optional)</label>
               <input
                 type="text"
+                placeholder="e.g. Android Phone"
                 value={deviceName}
                 onChange={(e) => setDeviceName(e.target.value)}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">Device Model</label>
+              <label className="block text-slate-300 font-semibold mb-1">Device Model (Optional)</label>
               <input
                 type="text"
+                placeholder="Auto-detected on pair"
                 value={deviceModel}
                 onChange={(e) => setDeviceModel(e.target.value)}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
@@ -159,7 +161,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-slate-300 font-semibold mb-1">
+            <label className="block text-slate-300 font-semibold mb-1 font-mono tabular-nums">
               Initial Daily Limit: {Math.floor(dailyLimit / 60)}h {dailyLimit % 60}m
             </label>
             <input

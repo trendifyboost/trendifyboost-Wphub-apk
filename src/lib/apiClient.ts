@@ -1,5 +1,6 @@
 import type {
   ChildStatusResponse,
+  DispatchCommandRequest,
   HealthResponse,
   PairRequest,
   PairResponse,
@@ -8,6 +9,7 @@ import type {
   PushPolicyResponse,
   RegisterChildRequest,
   RegisterChildResponse,
+  RemoteCommandDto,
   ServerChildView,
 } from '../../shared/api';
 
@@ -70,6 +72,21 @@ export const api = {
     request<PushPolicyResponse>(`${childPath(childId)}/policy`, { method: 'PUT', body: JSON.stringify(body) }),
 
   childStatus: (childId: string) => request<ChildStatusResponse>(`${childPath(childId)}/status`),
+
+  listCommands: (childId: string) =>
+    request<{ childId: string; commands: RemoteCommandDto[] }>(`${childPath(childId)}/commands`),
+
+  sendCommand: (childId: string, body: DispatchCommandRequest) =>
+    request<{ command: RemoteCommandDto }>(`${childPath(childId)}/commands`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  cancelCommand: (childId: string, commandId: string) =>
+    request<{ command: RemoteCommandDto }>(
+      `${childPath(childId)}/commands/${encodeURIComponent(commandId)}/cancel`,
+      { method: 'POST' }
+    ),
 
   validatePairingCode: (input: { pairingCode: string; deviceUid?: string }) => {
     const payload: PairRequest = {

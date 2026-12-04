@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import process from 'node:process';
 import { createApp } from './app';
-import { isUsingDevSecret } from './env';
+import { isUsingDevSecret, isUsingEphemeralSecret } from './env';
 
 const handle = await createApp();
 const { port } = await handle.start();
@@ -9,6 +9,8 @@ const { port } = await handle.start();
 console.log(`[familyguard] pairing API listening on http://${handle.config.host}:${port}`);
 if (isUsingDevSecret(handle.config)) {
   console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — using an insecure development secret.');
+} else if (isUsingEphemeralSecret(handle.config)) {
+  console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — generated an ephemeral per-instance signing secret.');
 }
 
 let stopping = false;

@@ -320,7 +320,7 @@ export const WebFilter: React.FC<WebFilterProps> = ({
                 <Search className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-white">URL Policy Simulator</h2>
+                <h2 className="text-base font-bold text-white">URL Policy Tester</h2>
                 <p className="text-xs text-slate-400">Test if a website would be allowed or blocked</p>
               </div>
             </div>

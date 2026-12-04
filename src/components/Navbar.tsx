@@ -4,17 +4,12 @@ import { UsbDeviceModal } from './UsbDeviceModal';
 import { useUsbBridge } from '../hooks/useUsbBridge';
 import {
   ShieldCheck,
-  Smartphone,
   BookOpen,
   Plus,
-  Battery,
-  Wifi,
   AlertTriangle,
-  Lock,
   PauseCircle,
-  PlayCircle,
-  Bell,
   Usb,
+  Package,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -22,7 +17,7 @@ interface NavbarProps {
   activeChildId: string;
   onSelectChild: (id: string) => void;
   onOpenAddChild: () => void;
-  onOpenSimulator: () => void;
+  onOpenBuildApk: () => void;
   onOpenPRD: () => void;
   activeAlertCount: number;
   hasActiveSos: boolean;
@@ -34,7 +29,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeChildId,
   onSelectChild,
   onOpenAddChild,
-  onOpenSimulator,
+  onOpenBuildApk,
   onOpenPRD,
   activeAlertCount,
   hasActiveSos,
@@ -151,16 +146,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Action buttons */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Live Device Simulator Button */}
+            {/* Build Android Companion App Button */}
             <button
-              id="btn-open-simulator"
-              onClick={onOpenSimulator}
-              className="flex items-center gap-2 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-slate-950 font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow-sm shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
+              id="btn-open-apk-builder"
+              onClick={onOpenBuildApk}
+              className="flex items-center gap-2 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-slate-950 font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow-sm shadow-emerald-500/20 transition-all whitespace-nowrap shrink-0"
             >
-              <Smartphone className="w-4 h-4" />
-              <span className="hidden md:inline">Child Phone Simulator</span>
-              <span className="md:hidden">Test Device</span>
-              <span className="w-2 h-2 rounded-full bg-slate-950 animate-ping hidden sm:inline-block" />
+              <Package className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline">Build Android App</span>
+              <span className="md:hidden">Android APK</span>
             </button>
 
             {/* USB Connected Phone */}

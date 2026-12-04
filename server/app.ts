@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import path from 'node:path';
 import express from 'express';
 import type { Express } from 'express';
 import { loadConfig, type ServerConfig } from './env';
@@ -57,6 +59,20 @@ export async function createApp({ config: overrides = {} }: { config?: Partial<S
   app.use('/api', createDashboardRoutes({ store, presence, hub, config, now }));
   app.use('/api/device', createDeviceRoutes({ store, presence, hub, tokens, limiter, config, now }));
   app.use('/usb-api', createUsbProxyRoutes());
+
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  if (process.env.NODE_ENV === 'production' && fs.existsSync(distIndex)) {
+    app.use(express.static(distDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path === '/api' || req.path.startsWith('/usb-api/') || req.path === '/usb-api') {
+        next();
+        return;
+      }
+      res.sendFile(distIndex);
+    });
+  }
+
   app.use(notFoundHandler);
   app.use(errorHandler);
 
