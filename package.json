@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "tsx watch --clear-screen=false --ignore \"server/data/**\" server/index.ts",
-    "dev:web": "vite --port=5173 --host=0.0.0.0",
+    "dev:web": "vite --port=3000 --host=0.0.0.0",
     "usb": "node server.mjs",
     "dev:all": "concurrently -k -n usb,api,web -c green,cyan,magenta \"node server.mjs\" \"npm:dev:api\" \"npm:dev:web\"",
     "start": "tsx server/index.ts",

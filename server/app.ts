@@ -11,6 +11,7 @@ import { createHub, type Hub } from './ws/hub';
 import { createHealthRoutes } from './routes/health';
 import { createDashboardRoutes } from './routes/dashboard';
 import { createDeviceRoutes } from './routes/device';
+import { createUsbProxyRoutes } from './routes/usbProxy';
 import { errorHandler, notFoundHandler, requireJsonBody } from './lib/http';
 import { toServerChildView } from './services/views';
 
@@ -55,6 +56,7 @@ export async function createApp({ config: overrides = {} }: { config?: Partial<S
   app.use('/api', createHealthRoutes({ store, presence, config, startedAt: now() }));
   app.use('/api', createDashboardRoutes({ store, presence, hub, config, now }));
   app.use('/api/device', createDeviceRoutes({ store, presence, hub, tokens, limiter, config, now }));
+  app.use('/usb-api', createUsbProxyRoutes());
   app.use(notFoundHandler);
   app.use(errorHandler);
 

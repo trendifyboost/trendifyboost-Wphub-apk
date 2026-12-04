@@ -91,7 +91,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const usedMinutes = child.screenTimeTodayMinutes % 60;
   const limitHours = Math.floor(child.dailyLimitMinutes / 60);
   const limitMinutes = child.dailyLimitMinutes % 60;
-  const progressPercent = Math.min(100, Math.round((child.screenTimeTodayMinutes / child.dailyLimitMinutes) * 100));
+  const progressPercent =
+    child.dailyLimitMinutes > 0
+      ? Math.min(100, Math.round((child.screenTimeTodayMinutes / child.dailyLimitMinutes) * 100))
+      : 100;
 
   // Category distribution
   const educationMinutes = apps.filter((a) => a.category === 'education').reduce((sum, a) => sum + a.usedMinutesToday, 0);
@@ -115,6 +118,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <img
                 src={child.avatar}
                 alt={child.name}
+                referrerPolicy="no-referrer"
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-slate-700 shadow-md"
               />
               <span
@@ -529,7 +533,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <MapPin className="w-5 h-5 text-emerald-400" />
               </div>
               <span className="absolute bottom-1.5 text-[10px] text-slate-300 font-mono bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700">
-                23.8103° N, 90.4125° E
+                {Math.abs(child.location.lat).toFixed(4)}° {child.location.lat >= 0 ? 'N' : 'S'},{' '}
+                {Math.abs(child.location.lng).toFixed(4)}° {child.location.lng >= 0 ? 'E' : 'W'}
               </span>
             </div>
           </div>

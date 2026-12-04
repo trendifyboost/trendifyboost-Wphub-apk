@@ -1,11 +1,32 @@
 import React, { useState } from 'react';
 import { ChildProfile } from '../types';
-import { UserPlus, Smartphone } from 'lucide-react';
+import { UserPlus } from 'lucide-react';
 
 interface AddChildModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddChild: (newChild: ChildProfile) => void;
+}
+
+const AVATAR_PALETTES: Array<[string, string]> = [
+  ['#0f766e', '#10b981'],
+  ['#1d4ed8', '#38bdf8'],
+  ['#6d28d9', '#a78bfa'],
+  ['#b45309', '#f59e0b'],
+  ['#be123c', '#fb7185'],
+];
+
+function buildInitialsAvatar(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const initials = (
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[1][0]}`
+      : (parts[0] || 'FG').slice(0, 2)
+  ).toUpperCase();
+  const hash = Array.from(name).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const [from, to] = AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="48" font-weight="700">${initials}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 export const AddChildModal: React.FC<AddChildModalProps> = ({
@@ -26,12 +47,13 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const trimmedName = name.trim();
     const newChild: ChildProfile = {
       id: `child-${Date.now()}`,
-      name: name.trim(),
+      name: trimmedName,
       age: Number(age),
       grade: grade.trim(),
-      avatar: `https://images.unsplash.com/photo-${1500000000000 + Math.floor(Math.random() * 500000000)}?w=150&auto=format&fit=crop&q=80`,
+      avatar: buildInitialsAvatar(trimmedName),
       deviceName: deviceName.trim(),
       deviceModel: deviceModel.trim(),
       osVersion: 'Android 13 / itel OS',
@@ -56,6 +78,12 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
     };
 
     onAddChild(newChild);
+    setName('');
+    setAge(10);
+    setGrade('5th Grade');
+    setDeviceName("Kid's Phone");
+    setDeviceModel('itel S24 (Android 13)');
+    setDailyLimit(150);
     onClose();
   };
 

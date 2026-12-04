@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import JSZip from 'jszip';
 import {
   generateAndroidCompanionProject,
@@ -26,7 +26,7 @@ interface AndroidApkBuilderProps {
 }
 
 export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
-  defaultPairingCode = 'FG-PAIR',
+  defaultPairingCode = '',
   defaultChildName = 'Child Device',
   compact = false,
 }) => {
@@ -46,6 +46,14 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
     versionName: '1.0.0',
     versionCode: 1,
   });
+
+  useEffect(() => {
+    setConfig((prev) => ({
+      ...prev,
+      pairingCode: defaultPairingCode,
+      childName: defaultChildName,
+    }));
+  }, [defaultPairingCode, defaultChildName]);
 
   const files = useMemo(() => generateAndroidCompanionProject(config), [config]);
   const [selectedPath, setSelectedPath] = useState<string>('app/src/main/AndroidManifest.xml');
@@ -184,11 +192,14 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
           <span className="text-[11px] font-semibold text-slate-400 block">Pre-filled Pairing PIN</span>
           <input
             type="text"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="6-digit PIN"
             value={config.pairingCode}
             onChange={(e) =>
-              setConfig((prev) => ({ ...prev, pairingCode: e.target.value.toUpperCase() }))
+              setConfig((prev) => ({ ...prev, pairingCode: e.target.value.replace(/\D/g, '') }))
             }
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-emerald-300 font-mono uppercase focus:outline-none focus:border-teal-500"
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-emerald-300 font-mono tracking-widest focus:outline-none focus:border-teal-500"
           />
         </label>
 
@@ -220,7 +231,8 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
             <p className="font-bold text-white">FCM Push + WorkManager Sync</p>
             <p className="text-slate-400 text-[11px] mt-0.5">
               Includes <code className="font-mono text-teal-300">FcmPolicyService</code>,{' '}
-              <code className="font-mono text-teal-300">PolicySyncWorker</code>, and your 10-subsystem manifest.
+              <code className="font-mono text-teal-300">PolicySyncWorker</code>,{' '}
+              <code className="font-mono text-teal-300">WebFilterVpnService</code>, and Play-compliant manifest.
             </p>
           </div>
         </div>

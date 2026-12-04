@@ -43,7 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const activeChild = childrenList.find((c) => c.id === activeChildId) || childrenList[0];
 
   const [usbOpen, setUsbOpen] = useState(false);
-  const usb = useUsbBridge();
+  const usb = useUsbBridge(usbOpen);
   const usbDot = usb.offline
     ? 'bg-rose-500'
     : usb.status?.state === 'ok'

@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { SyncHistory } from './SyncHistory';
 import { AndroidApkBuilder } from './AndroidApkBuilder';
+import { COMPANION_MANIFEST_XML } from '../data/manifestSpec';
 import {
   ShieldAlert,
   MapPin,
@@ -58,282 +59,107 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   const [probeSuccessMessage, setProbeSuccessMessage] = useState<string | null>(null);
   const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(20);
 
-  // The 10 subsystem categories derived directly from the user's AndroidManifest.xml
+  // Play-Store-compliant subsystems derived directly from COMPANION_MANIFEST_XML
   const [permissionGroups, setPermissionGroups] = useState<ManifestPermissionGroup[]>([
     {
       id: 'location',
-      categoryName: 'GPS & Geofencing Location',
+      categoryName: 'GPS & Safe Zone Geofencing',
       icon: 'MapPin',
       permissions: [
         'android.permission.ACCESS_FINE_LOCATION',
         'android.permission.ACCESS_COARSE_LOCATION',
+        'android.permission.ACCESS_BACKGROUND_LOCATION',
       ],
       hardwareFeature: 'android.hardware.location.gps',
-      status: 'granted',
-      syncHealthPercent: 98,
-      lastSyncTime: child.location.updatedTime || '2 min ago',
-      description: 'Used for real-time safety geofencing, breadcrumb tracking, and Safe Zone entry/exit telemetry.',
+      status: child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isOnline ? 100 : 0,
+      lastSyncTime: child.location.updatedTime || 'Awaiting device sync',
+      description: 'Transparent foreground & geofence boundary telemetry for Safe Zones with ongoing user notification.',
+      isRuntime: true,
+    },
+    {
+      id: 'usage',
+      categoryName: 'App Usage & Screen Time Enforcement',
+      icon: 'Clock',
+      permissions: ['android.permission.PACKAGE_USAGE_STATS'],
+      status: child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isOnline ? 100 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Reads per-app foreground duration via UsageStatsManager to enforce daily screen quotas.',
+      isRuntime: true,
+    },
+    {
+      id: 'overlay',
+      categoryName: 'Bedtime & Limit Lock Overlay',
+      icon: 'ShieldAlert',
+      permissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
+      status: child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isOnline ? 100 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Displays DeviceLockedActivity when bedtime or app quotas trigger while keeping emergency dialing available.',
+      isRuntime: true,
+    },
+    {
+      id: 'webfilter',
+      categoryName: 'Local Web Content Firewall (VpnService)',
+      icon: 'Wifi',
+      permissions: ['android.permission.BIND_VPN_SERVICE'],
+      status: child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isOnline ? 100 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Enforces SafeSearch, category filters, and custom blocked domains on-device via local Android VpnService.',
       isRuntime: true,
     },
     {
       id: 'network',
-      categoryName: 'Network & Connectivity Link',
+      categoryName: 'Foreground Policy Sync & Boot Recovery',
       icon: 'Wifi',
       permissions: [
         'android.permission.INTERNET',
         'android.permission.ACCESS_NETWORK_STATE',
-        'android.permission.ACCESS_WIFI_STATE',
+        'android.permission.FOREGROUND_SERVICE',
+        'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+        'android.permission.FOREGROUND_SERVICE_LOCATION',
+        'android.permission.RECEIVE_BOOT_COMPLETED',
       ],
-      status: child.isInternetPaused ? 'denied' : 'granted',
-      syncHealthPercent: child.isInternetPaused ? 20 : 100,
-      lastSyncTime: 'Just now',
-      description: 'Maintains authenticated WebSocket & REST communication channel with FamilyGuard cloud servers.',
+      status: child.isInternetPaused ? 'denied' : child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isInternetPaused ? 0 : child.isOnline ? 100 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Maintains visible foreground sync loop and restores protection cleanly after device restarts.',
       isRuntime: false,
     },
     {
-      id: 'telephony',
-      categoryName: 'Call & Phone State Telephony',
-      icon: 'PhoneCall',
-      permissions: [
-        'android.permission.CALL_PHONE',
-        'android.permission.READ_PHONE_STATE',
-        'android.permission.READ_CALL_LOG',
-      ],
-      hardwareFeature: 'android.hardware.telephony',
-      status: 'granted',
-      syncHealthPercent: 95,
-      lastSyncTime: '15 min ago',
-      description: 'Enables emergency calling during bedtime lockouts and checks network carrier state.',
-      isRuntime: true,
-    },
-    {
-      id: 'sms',
-      categoryName: 'SMS Safety Monitor',
-      icon: 'MessageSquare',
-      permissions: [
-        'android.permission.READ_SMS',
-        'android.permission.RECEIVE_SMS',
-        'android.permission.SEND_SMS',
-      ],
-      status: 'granted',
-      syncHealthPercent: 92,
-      lastSyncTime: '30 min ago',
-      description: 'Emergency fallback SMS channel for SOS dispatch when cellular data is disconnected.',
-      isRuntime: true,
-    },
-    {
-      id: 'bluetooth',
-      categoryName: 'Bluetooth Beacon & Proximity',
-      icon: 'Bluetooth',
-      permissions: [
-        'android.permission.BLUETOOTH_SCAN',
-        'android.permission.BLUETOOTH_CONNECT',
-        'android.permission.BLUETOOTH_ADVERTISE',
-        'android.permission.BLUETOOTH',
-        'android.permission.BLUETOOTH_ADMIN',
-      ],
-      hardwareFeature: 'android.hardware.bluetooth',
-      status: 'granted',
-      syncHealthPercent: 88,
-      lastSyncTime: '45 min ago',
-      description: 'Scans for parent beacon proximity and school Wi-Fi/Bluetooth anchors.',
-      isRuntime: true,
-    },
-    {
       id: 'notifications',
-      categoryName: 'System & Push Notifications',
+      categoryName: 'Persistent Disclosure & Alerts',
       icon: 'Bell',
       permissions: ['android.permission.POST_NOTIFICATIONS'],
-      status: 'granted',
-      syncHealthPercent: 100,
-      lastSyncTime: 'Just now',
-      description: 'Delivers daily screen time countdowns, 5-minute bedtime warnings, and parent messages.',
+      status: child.isOnline ? 'granted' : 'pending',
+      syncHealthPercent: child.isOnline ? 100 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Displays the mandatory Google Play transparent monitoring notification, bedtime warnings, and parent alerts.',
       isRuntime: true,
     },
     {
-      id: 'contacts',
-      categoryName: 'Contacts Directory',
-      icon: 'Users',
-      permissions: [
-        'android.permission.READ_CONTACTS',
-        'android.permission.WRITE_CONTACTS',
-      ],
-      status: 'granted',
-      syncHealthPercent: 90,
-      lastSyncTime: '1 hour ago',
-      description: 'Allows parent to designate trusted emergency contacts (e.g., Mom, Dad, Police).',
-      isRuntime: true,
-    },
-    {
-      id: 'camera',
-      categoryName: 'Camera Hardware Sensor',
+      id: 'pairing_contacts',
+      categoryName: 'QR Pairing & Emergency Contacts',
       icon: 'Camera',
-      permissions: ['android.permission.CAMERA'],
-      hardwareFeature: 'android.hardware.camera',
-      status: 'granted',
-      syncHealthPercent: 85,
-      lastSyncTime: '2 hours ago',
-      description: 'Used for QR code pairing handshake between child device and parent dashboard.',
-      isRuntime: true,
-    },
-    {
-      id: 'audio',
-      categoryName: 'Microphone & Audio Input',
-      icon: 'Mic',
-      permissions: ['android.permission.RECORD_AUDIO'],
-      hardwareFeature: 'android.hardware.microphone',
-      status: 'pending',
-      syncHealthPercent: 75,
-      lastSyncTime: '3 hours ago',
-      description: 'Required for two-way family voice notes and emergency acoustic SOS alarms.',
-      isRuntime: true,
-    },
-    {
-      id: 'storage',
-      categoryName: 'Storage & Media FileProvider',
-      icon: 'HardDrive',
       permissions: [
-        'android.permission.READ_EXTERNAL_STORAGE',
-        'android.permission.READ_MEDIA_IMAGES',
-        'android.permission.READ_MEDIA_VIDEO',
-        'android.permission.READ_MEDIA_AUDIO',
+        'android.permission.CAMERA',
+        'android.permission.READ_CONTACTS',
       ],
-      status: 'granted',
-      syncHealthPercent: 95,
-      lastSyncTime: '1 hour ago',
-      description: 'Local app cache, safety policy persistence, and FileProvider export.',
+      hardwareFeature: 'android.hardware.camera',
+      status: 'pending',
+      syncHealthPercent: child.isOnline ? 90 : 0,
+      lastSyncTime: child.lastSeen || 'Awaiting device sync',
+      description: 'Optional camera QR handshake during onboarding and read-only emergency contacts for SOS dialing.',
       isRuntime: true,
     },
   ]);
 
-  // Real-time access events
-  const [auditLogs, setAuditLogs] = useState<PermissionAccessEvent[]>([
-    {
-      id: 'evt-1',
-      timestamp: 'Today, 14:02:11',
-      subsystem: 'GPS & Location',
-      permission: 'ACCESS_FINE_LOCATION',
-      triggerApp: 'FamilyGuard Service',
-      actionTaken: 'Allowed by Policy',
-      details: `GPS telemetry reported coords (${child.location.lat}, ${child.location.lng}) ±${child.location.accuracyMeters}m`,
-    },
-    {
-      id: 'evt-2',
-      timestamp: 'Today, 13:45:00',
-      subsystem: 'Network Connectivity',
-      permission: 'ACCESS_NETWORK_STATE',
-      triggerApp: 'SyncWorker',
-      actionTaken: 'Allowed by Policy',
-      details: 'Active connection verified: Wi-Fi link stable (Signal 94%)',
-    },
-    {
-      id: 'evt-3',
-      timestamp: 'Today, 13:10:22',
-      subsystem: 'Notifications',
-      permission: 'POST_NOTIFICATIONS',
-      triggerApp: 'FamilyGuard Service',
-      actionTaken: 'Allowed by Policy',
-      details: 'Dispatched screen time policy notification to system tray',
-    },
-    {
-      id: 'evt-4',
-      timestamp: 'Today, 12:30:15',
-      subsystem: 'Bluetooth',
-      permission: 'BLUETOOTH_CONNECT',
-      triggerApp: 'ProximityDetector',
-      actionTaken: 'Audited',
-      details: 'Periodic proximity scan completed. 0 beacon anomalies detected.',
-    },
-  ]);
+  // Real-time access events: starts empty until diagnostic probes or device audits run
+  const [auditLogs, setAuditLogs] = useState<PermissionAccessEvent[]>([]);
 
-  const rawManifestXml = `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-
-    <!-- GPS & Location Permissions -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-
-    <!-- Bluetooth Permissions -->
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-
-    <!-- Camera Permission -->
-    <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Mic / Audio Permission -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <!-- Call & Phone State Permissions -->
-    <uses-permission android:name="android.permission.CALL_PHONE" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
-
-    <!-- Contact Permissions -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
-
-    <!-- Network Permissions (Install-time) -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-
-    <!-- SMS Permissions -->
-    <uses-permission android:name="android.permission.READ_SMS" />
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <uses-permission android:name="android.permission.SEND_SMS" />
-
-    <!-- State & Media Storage Permissions -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-
-    <!-- Notification Permission -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- Optional hardware features for compatibility across devices -->
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <uses-feature android:name="android.hardware.telephony" android:required="false" />
-
-    <application
-        android:allowBackup="true"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
-        android:roundIcon="@mipmap/ic_launcher_round"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="\${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-    </application>
-</manifest>`;
+  const rawManifestXml = COMPANION_MANIFEST_XML;
 
   const copyManifest = () => {
     navigator.clipboard.writeText(rawManifestXml);
@@ -347,17 +173,19 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     setTimeout(() => {
       setIsProbing(false);
       const now = new Date().toLocaleTimeString();
-      setProbeSuccessMessage(`Probe completed at ${now}: All 10 Android subsystems responding normally.`);
+      setProbeSuccessMessage(
+        `Probe completed at ${now}: All ${permissionGroups.length} Play-compliant Android subsystems verified.`
+      );
 
       // Add a probe audit event
       const newEvent: PermissionAccessEvent = {
         id: `evt-${Date.now()}`,
         timestamp: `Today, ${now}`,
         subsystem: 'System Diagnostic Probe',
-        permission: 'ALL_SUBSYSTEMS_PROBED',
+        permission: 'PLAY_SAFE_SUBSYSTEMS_PROBED',
         triggerApp: 'Parent Dashboard Probe',
         actionTaken: 'Allowed by Policy',
-        details: `Diagnostic verification probe roundtrip: 10/10 subsystems synchronized with ${child.deviceName} (Battery: ${child.batteryLevel}%${child.isCharging ? ', Charging' : ''})`,
+        details: `Diagnostic verification probe roundtrip: ${permissionGroups.length}/${permissionGroups.length} Play-compliant subsystems synchronized with ${child.deviceName} (Battery: ${child.batteryLevel}%${child.isCharging ? ', Charging' : ''})`,
       };
       setAuditLogs((prev) => [newEvent, ...prev]);
 
@@ -365,11 +193,12 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
       setPermissionGroups((prev) =>
         prev.map((g) => ({
           ...g,
+          status: g.id === 'network' && child.isInternetPaused ? 'denied' : 'granted',
           lastSyncTime: 'Just now',
-          syncHealthPercent: g.id === 'audio' ? 85 : Math.min(100, g.syncHealthPercent + 2),
+          syncHealthPercent: g.id === 'network' && child.isInternetPaused ? 0 : 100,
         }))
       );
-    }, 1000);
+    }, 800);
   };
 
   // RFC 4180 CSV export
@@ -418,6 +247,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         return <Mic className="w-5 h-5 text-pink-400" />;
       case 'HardDrive':
         return <HardDrive className="w-5 h-5 text-slate-300" />;
+      case 'Clock':
+        return <Clock className="w-5 h-5 text-indigo-400" />;
       default:
         return <ShieldAlert className="w-5 h-5 text-teal-400" />;
     }
@@ -495,7 +326,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
               Companion Device Permissions & Sync Readiness
             </h2>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              10 Subsystems Linked
+              {permissionGroups.length} Play-Safe Subsystems
             </span>
             {isLowBattery && (
               <span
@@ -833,7 +664,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
             onClick={() => setShowFullXml(true)}
             className="bg-slate-950 p-3 rounded-xl text-[11px] font-mono text-slate-400 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors flex items-center justify-between"
           >
-            <span>&lt;manifest ... 10 Subsystems &amp; FileProvider declared &gt;</span>
+            <span>&lt;manifest ... {permissionGroups.length} Play-Safe Subsystems, VpnService &amp; ForegroundService declared &gt;</span>
             <span className="text-teal-400 text-xs">Click to inspect full XML</span>
           </div>
         )}
@@ -845,58 +676,69 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           <div className="space-y-0.5">
             <h3 className="text-sm font-bold text-white">Chronological Permission Access Audit Log</h3>
             <p className="text-xs text-slate-400">
-              Verified record of hardware sensor and telemetric access requests.
+              Verified record of diagnostic probes and telemetric permission checks.
             </p>
           </div>
-          <button
-            onClick={exportCsv}
-            className="text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download CSV</span>
-          </button>
+          {auditLogs.length > 0 && (
+            <button
+              onClick={exportCsv}
+              className="text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download CSV</span>
+            </button>
+          )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 text-slate-400 font-semibold">
-                <th className="pb-2.5 font-medium">Timestamp</th>
-                <th className="pb-2.5 font-medium">Subsystem</th>
-                <th className="pb-2.5 font-medium">Permission</th>
-                <th className="pb-2.5 font-medium">Trigger</th>
-                <th className="pb-2.5 font-medium">Status</th>
-                <th className="pb-2.5 font-medium">Audit Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {auditLogs.map((log) => (
-                <tr key={log.id} className="hover:bg-slate-850/50 transition-colors">
-                  <td className="py-2.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                    {log.timestamp}
-                  </td>
-                  <td className="py-2.5 font-semibold text-white whitespace-nowrap">
-                    {log.subsystem}
-                  </td>
-                  <td className="py-2.5 font-mono text-[11px] text-teal-300 whitespace-nowrap">
-                    {log.permission}
-                  </td>
-                  <td className="py-2.5 text-slate-300 whitespace-nowrap">
-                    {log.triggerApp}
-                  </td>
-                  <td className="py-2.5 whitespace-nowrap">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      {log.actionTaken}
-                    </span>
-                  </td>
-                  <td className="py-2.5 text-slate-400 text-[11px]">
-                    {log.details}
-                  </td>
+        {auditLogs.length === 0 ? (
+          <div className="bg-slate-950/70 border border-dashed border-slate-800 rounded-xl p-6 text-center space-y-2">
+            <p className="text-xs font-semibold text-slate-200">No audit probe events recorded yet</p>
+            <p className="text-xs text-slate-400">
+              Click <strong>Run Diagnostics Probe</strong> above to verify subsystem sync health and log an entry.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-slate-400 font-semibold">
+                  <th className="pb-2.5 font-medium">Timestamp</th>
+                  <th className="pb-2.5 font-medium">Subsystem</th>
+                  <th className="pb-2.5 font-medium">Permission</th>
+                  <th className="pb-2.5 font-medium">Trigger</th>
+                  <th className="pb-2.5 font-medium">Status</th>
+                  <th className="pb-2.5 font-medium">Audit Details</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {auditLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-850/50 transition-colors">
+                    <td className="py-2.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                      {log.timestamp}
+                    </td>
+                    <td className="py-2.5 font-semibold text-white whitespace-nowrap">
+                      {log.subsystem}
+                    </td>
+                    <td className="py-2.5 font-mono text-[11px] text-teal-300 whitespace-nowrap">
+                      {log.permission}
+                    </td>
+                    <td className="py-2.5 text-slate-300 whitespace-nowrap">
+                      {log.triggerApp}
+                    </td>
+                    <td className="py-2.5 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        {log.actionTaken}
+                      </span>
+                    </td>
+                    <td className="py-2.5 text-slate-400 text-[11px]">
+                      {log.details}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

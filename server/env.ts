@@ -39,7 +39,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     .filter(Boolean);
 
   return {
-    port: int(env.PORT, 3001),
+    port: int(env.API_PORT, production ? int(env.PORT, 3001) : 3001),
     host: env.HOST || '127.0.0.1',
     tokenSecret: env.DEVICE_TOKEN_SECRET || DEV_SECRET,
     tokenTtlSeconds: int(env.DEVICE_TOKEN_TTL_SECONDS, 86_400),

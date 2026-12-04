@@ -40,8 +40,19 @@ export function createHub({
     }
     const origin = req.headers.origin;
     if (origin && allowedOrigins.length > 0 && !allowedOrigins.includes(origin)) {
-      reject(socket, '403 Forbidden');
-      return;
+      let sameHost = false;
+      try {
+        const originHost = new URL(origin).host.toLowerCase();
+        const forwardedHost = (req.headers['x-forwarded-host']?.toString().split(',')[0] ?? '').trim().toLowerCase();
+        const requestHost = (req.headers.host ?? '').trim().toLowerCase();
+        sameHost = Boolean(originHost) && (originHost === requestHost || originHost === forwardedHost);
+      } catch {
+        sameHost = false;
+      }
+      if (!sameHost) {
+        reject(socket, '403 Forbidden');
+        return;
+      }
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);

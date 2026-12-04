@@ -11,9 +11,11 @@ import {
   Smartphone,
   KeyRound,
   Wifi,
+  Package,
 } from 'lucide-react';
 import { api, ApiClientError, describeApiError } from '../lib/apiClient';
 import { ANDROID_SECTIONS, COMPANION_MANIFEST_XML } from '../data/manifestSpec';
+import { AndroidApkBuilder } from './AndroidApkBuilder';
 
 interface ConnectionGuideModalProps {
   isOpen: boolean;
@@ -24,7 +26,7 @@ interface ConnectionGuideModalProps {
   expiresAt?: string;
 }
 
-type GuideTab = 'prd' | 'api' | 'android' | 'tester';
+type GuideTab = 'prd' | 'api' | 'android' | 'tester' | 'apk';
 type TestState = { status: 'idle' | 'validating' | 'success' | 'error'; message?: string };
 
 const METHOD_STYLES: Record<string, string> = {
@@ -175,6 +177,16 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
             }`}
           >
             <Radio className="w-4 h-4" /> 4. Live Pairing Test
+          </button>
+          <button
+            onClick={() => setActiveTab('apk')}
+            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'apk'
+                ? 'border-teal-500 text-teal-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Package className="w-4 h-4" /> 5. Build Android APK
           </button>
         </div>
 
@@ -625,6 +637,15 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB 5: BUILD ANDROID APK */}
+          {activeTab === 'apk' && (
+            <AndroidApkBuilder
+              defaultPairingCode={pairingCode}
+              defaultChildName={childName}
+              compact
+            />
           )}
         </div>
 

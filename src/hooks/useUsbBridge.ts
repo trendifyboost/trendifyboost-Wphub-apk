@@ -27,9 +27,9 @@ export type UsbAction = 'lock' | 'home' | 'stop-app';
 const POLL_MS = 5000;
 const RETRY_MS = 10000;
 
-export function useUsbBridge() {
+export function useUsbBridge(activePolling = false) {
   const [status, setStatus] = useState<UsbDeviceStatus | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState(true);
   const [busy, setBusy] = useState<UsbAction | null>(null);
   const tickRef = useRef<(() => void) | null>(null);
 
@@ -44,22 +44,24 @@ export function useUsbBridge() {
       running = true;
       controller = new AbortController();
       const abortTimer = window.setTimeout(() => controller?.abort(), 8000);
-      let delay = POLL_MS;
+      let isBridgeOnline = false;
       try {
         const res = await fetch('/usb-api/device', { signal: controller.signal, cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as UsbDeviceStatus;
+        isBridgeOnline = Boolean(data.bridgeOnline);
         if (!stopped) {
           setStatus(data);
-          setOffline(false);
+          setOffline(!isBridgeOnline);
         }
       } catch {
         if (!stopped) setOffline(true);
-        delay = RETRY_MS;
       } finally {
         window.clearTimeout(abortTimer);
         running = false;
-        if (!stopped) timer = window.setTimeout(tick, delay);
+        if (!stopped && (activePolling || isBridgeOnline)) {
+          timer = window.setTimeout(tick, isBridgeOnline ? POLL_MS : RETRY_MS);
+        }
       }
     };
 
@@ -67,7 +69,7 @@ export function useUsbBridge() {
     tick();
 
     const wake = () => {
-      if (stopped) return;
+      if (stopped || !activePolling) return;
       if (timer) window.clearTimeout(timer);
       tick();
     };
@@ -82,7 +84,7 @@ export function useUsbBridge() {
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
     };
-  }, []);
+  }, [activePolling]);
 
   const refresh = useCallback(() => {
     tickRef.current?.();

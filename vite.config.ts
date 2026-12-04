@@ -18,9 +18,9 @@ export default defineConfig(() => {
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : { ignored: ['**/server/data/**'] },
       proxy: {
-        '/api': { target: 'http://127.0.0.1:3001', changeOrigin: false },
-        '/ws': { target: 'ws://127.0.0.1:3001', ws: true },
-        '/usb-api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+        '/api': { target: `http://127.0.0.1:${process.env.API_PORT || 3001}`, changeOrigin: false },
+        '/ws': { target: `ws://127.0.0.1:${process.env.API_PORT || 3001}`, ws: true },
+        '/usb-api': { target: `http://127.0.0.1:${process.env.API_PORT || 3001}`, changeOrigin: false },
       },
     },
   };

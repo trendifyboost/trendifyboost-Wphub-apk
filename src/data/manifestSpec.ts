@@ -6,9 +6,10 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Location: foreground telemetry + geofence checks -->
+    <!-- Location: foreground telemetry + geofence checks (no covert tracking) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <!-- Camera: QR pairing handshake only -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -21,12 +22,13 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Foreground sync service, notifications, connectivity -->
+    <!-- Foreground sync service (dataSync + location), notifications, connectivity -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -61,10 +63,21 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
             android:turnScreenOn="true"
             android:theme="@style/Theme.MyApplication" />
 
+        <!-- Persistent visible Foreground Service for policy sync & geofences -->
         <service
             android:name=".sync.CompanionSyncService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync|location" />
+
+        <!-- Local DNS/Domain Web Content Firewall (no external VPN proxy required) -->
+        <service
+            android:name=".filter.WebFilterVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".sync.BootReceiver"
