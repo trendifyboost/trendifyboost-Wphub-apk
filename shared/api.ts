@@ -53,11 +53,38 @@ export interface PolicyDto {
 export interface RegisterChildRequest {
   childId: string;
   name: string;
+  ownerId?: string;
   deviceName?: string;
   deviceModel?: string;
   osVersion?: string;
   dailyLimitMinutes?: number;
   timezone?: string;
+}
+
+export interface ParentAccountDto {
+  id: string;
+  username: string;
+  displayName: string;
+  email?: string;
+  provider: 'google' | 'password';
+  createdAt: string;
+}
+
+export interface RegisterParentRequest {
+  username: string;
+  password: string;
+  displayName?: string;
+}
+
+export interface LoginParentRequest {
+  username: string;
+  password: string;
+}
+
+export interface ParentAuthResponse {
+  token: string;
+  expiresAt: string;
+  parent: ParentAccountDto;
 }
 
 export interface PairingInfo {
@@ -189,11 +216,14 @@ export interface AckCommandRequest {
 
 export interface ServerChildView {
   childId: string;
+  ownerId?: string | null;
   name: string;
   paired: boolean;
   isOnline: boolean;
   lastSeenAt: string | null;
   pairedAt: string | null;
+  pairingCode?: string | null;
+  pairingCodeExpiresAt?: string | null;
   deviceName: string | null;
   deviceModel: string | null;
   osVersion: string | null;
@@ -231,6 +261,8 @@ export interface HealthResponse {
 export type ApiErrorCode =
   | 'invalid_payload'
   | 'invalid_token'
+  | 'invalid_credentials'
+  | 'username_taken'
   | 'token_expired'
   | 'token_revoked'
   | 'unknown_child'
@@ -265,6 +297,13 @@ export type WsEvent =
       isCharging: boolean;
       screenTimeMinutes: number;
       foregroundPackage: string | null;
+      location: ServerLocation | null;
+    }
+  | {
+      type: 'device.sos';
+      childId: string;
+      triggeredAt: string;
+      message: string;
       location: ServerLocation | null;
     }
   | { type: 'device.offline'; childId: string; lastSeenAt: string | null }

@@ -49,8 +49,11 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
     };
   };
 
-  router.get('/children', (_req, res) => {
-    res.json({ children: listChildren() });
+  router.get('/children', (req, res) => {
+    const ownerId = typeof req.query.ownerId === 'string' && req.query.ownerId.trim() ? req.query.ownerId.trim() : null;
+    const all = listChildren();
+    const filtered = ownerId ? all.filter((c) => !c.ownerId || c.ownerId === ownerId) : all;
+    res.json({ children: filtered });
   });
 
   router.post('/children', (req, res) => {
@@ -60,6 +63,7 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
       throw badRequest('childId may only contain letters, digits, "-" and "_"');
     }
     const name = requireString(body, 'name', { max: 60 });
+    const ownerId = optionalString(body, 'ownerId', { max: 128 }) ?? null;
     const deviceName = optionalString(body, 'deviceName', { max: 80 });
     const deviceModel = optionalString(body, 'deviceModel', { max: 80 });
     const osVersion = optionalString(body, 'osVersion', { max: 80 });
@@ -74,6 +78,7 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
       const createdAt = new Date(now()).toISOString();
       child = {
         childId,
+        ownerId,
         name,
         createdAt,
         deviceName: deviceName ?? null,
@@ -96,6 +101,7 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
       if (child.tokenId) throw alreadyPaired();
       store.mutate(() => {
         child!.name = name;
+        if (ownerId && !child!.ownerId) child!.ownerId = ownerId;
         if (deviceName) child!.deviceName = deviceName;
         if (deviceModel) child!.deviceModel = deviceModel;
         if (osVersion) child!.osVersion = osVersion;
@@ -105,6 +111,8 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
     if (!child.pairing || Date.parse(child.pairing.expiresAt) <= now()) {
       issuePairingCode({ store, child, ttlMinutes: config.pairingTtlMinutes, now });
     }
+
+    hub.broadcast({ type: 'snapshot', serverTime: new Date(now()).toISOString(), children: listChildren() });
 
     const response: RegisterChildResponse = { ...pairingInfo(child), paired: false };
     res.status(created ? 201 : 200).json(response);
@@ -120,6 +128,20 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
     if (child.tokenId) throw alreadyPaired();
     issuePairingCode({ store, child, ttlMinutes: config.pairingTtlMinutes, now });
     res.json(pairingInfo(child));
+  });
+
+  router.post('/children/:childId/unpair', (req, res) => {
+    const child = requireChild(req.params.childId);
+    store.mutate(() => {
+      child.tokenId = null;
+      child.deviceUid = null;
+      child.pairedAt = null;
+      child.lastSeenAt = null;
+    });
+    issuePairingCode({ store, child, ttlMinutes: config.pairingTtlMinutes, now });
+    hub.broadcast({ type: 'device.unpaired', childId: child.childId });
+    hub.broadcast({ type: 'snapshot', serverTime: new Date(now()).toISOString(), children: listChildren() });
+    res.json({ ok: true, ...pairingInfo(child) });
   });
 
   router.put('/children/:childId/policy', (req, res) => {

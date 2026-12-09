@@ -37,8 +37,17 @@ export interface StoredPairing {
   expiresAt: string;
 }
 
+export interface StoredParentAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
 export interface StoredChild {
   childId: string;
+  ownerId?: string | null;
   name: string;
   createdAt: string;
   deviceName: string | null;
@@ -59,10 +68,12 @@ export interface StoredChild {
 export interface DbState {
   schemaVersion: 1;
   children: Record<string, StoredChild>;
+  parents?: Record<string, StoredParentAccount>;
+  revokedParentTokens?: string[];
 }
 
 export function emptyState(): DbState {
-  return { schemaVersion: 1, children: {} };
+  return { schemaVersion: 1, children: {}, parents: {}, revokedParentTokens: [] };
 }
 
 export function emptyTelemetry(): StoredTelemetry {

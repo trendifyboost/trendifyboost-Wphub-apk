@@ -3,14 +3,19 @@ import process from 'node:process';
 import { createApp } from './app';
 import { isUsingDevSecret, isUsingEphemeralSecret } from './env';
 
-const handle = await createApp();
-const { port } = await handle.start();
-
-console.log(`[familyguard] pairing API listening on http://${handle.config.host}:${port}`);
-if (isUsingDevSecret(handle.config)) {
-  console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — using an insecure development secret.');
-} else if (isUsingEphemeralSecret(handle.config)) {
-  console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — generated an ephemeral per-instance signing secret.');
+let handle: Awaited<ReturnType<typeof createApp>>;
+try {
+  handle = await createApp();
+  const { port } = await handle.start();
+  console.log(`[familyguard] server listening on http://${handle.config.host}:${port} (production=${handle.config.production})`);
+  if (isUsingDevSecret(handle.config)) {
+    console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — using an insecure development secret.');
+  } else if (isUsingEphemeralSecret(handle.config)) {
+    console.warn('[familyguard] DEVICE_TOKEN_SECRET is unset — generated an ephemeral per-instance signing secret.');
+  }
+} catch (error) {
+  console.error('[familyguard] fatal startup error:', error);
+  process.exit(1);
 }
 
 let stopping = false;

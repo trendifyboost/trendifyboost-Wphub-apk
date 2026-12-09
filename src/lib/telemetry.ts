@@ -64,6 +64,13 @@ export function mergeTelemetry(
       if (JSON.stringify(location) !== JSON.stringify(child.location)) patch.location = location;
     }
 
+    if (remote.paired && (child.pairingCode || child.pairingCodeExpiresAt)) {
+      patch.pairingCode = '';
+      patch.pairingCodeExpiresAt = undefined;
+      patch.pairingStatus = 'registered';
+      patch.pairingWarning = undefined;
+    }
+
     if (Object.keys(patch).length === 0) return child;
     changed = true;
     return { ...child, ...patch };

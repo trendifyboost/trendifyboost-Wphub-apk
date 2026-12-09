@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ChildProfile,
   ManifestPermissionGroup,
@@ -6,28 +6,20 @@ import {
   RemotePushSyncEvent,
 } from '../types';
 import { SyncHistory } from './SyncHistory';
-import { AndroidApkBuilder } from './AndroidApkBuilder';
 import { COMPANION_MANIFEST_XML } from '../data/manifestSpec';
+import { api, describeApiError } from '../lib/apiClient';
 import {
   ShieldAlert,
   MapPin,
-  Bluetooth,
   Camera,
-  Mic,
-  PhoneCall,
-  Users,
   Wifi,
-  MessageSquare,
-  HardDrive,
   Bell,
   CheckCircle2,
-  AlertCircle,
   Clock,
   Download,
   Code2,
   Copy,
   RefreshCw,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
   BatteryCharging,
@@ -36,6 +28,9 @@ import {
   BatteryLow,
   BatteryWarning,
   AlertTriangle,
+  Mic,
+  Monitor,
+  Lock,
 } from 'lucide-react';
 
 interface CompanionDeviceAuditProps {
@@ -44,6 +39,11 @@ interface CompanionDeviceAuditProps {
   onTriggerManualSync: (childId: string) => void;
   onRetrySync: (eventId: string) => void;
   onClearSyncHistory: (childId: string) => void;
+}
+
+interface ProbeFeedback {
+  ok: boolean;
+  message: string;
 }
 
 export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
@@ -56,108 +56,161 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [showFullXml, setShowFullXml] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
-  const [probeSuccessMessage, setProbeSuccessMessage] = useState<string | null>(null);
+  const [probeFeedback, setProbeFeedback] = useState<ProbeFeedback | null>(null);
+  const [lastProbeTime, setLastProbeTime] = useState<string | null>(null);
   const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(20);
-
-  // Play-Store-compliant subsystems derived directly from COMPANION_MANIFEST_XML
-  const [permissionGroups, setPermissionGroups] = useState<ManifestPermissionGroup[]>([
-    {
-      id: 'location',
-      categoryName: 'GPS & Safe Zone Geofencing',
-      icon: 'MapPin',
-      permissions: [
-        'android.permission.ACCESS_FINE_LOCATION',
-        'android.permission.ACCESS_COARSE_LOCATION',
-        'android.permission.ACCESS_BACKGROUND_LOCATION',
-      ],
-      hardwareFeature: 'android.hardware.location.gps',
-      status: child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isOnline ? 100 : 0,
-      lastSyncTime: child.location.updatedTime || 'Awaiting device sync',
-      description: 'Transparent foreground & geofence boundary telemetry for Safe Zones with ongoing user notification.',
-      isRuntime: true,
-    },
-    {
-      id: 'usage',
-      categoryName: 'App Usage & Screen Time Enforcement',
-      icon: 'Clock',
-      permissions: ['android.permission.PACKAGE_USAGE_STATS'],
-      status: child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isOnline ? 100 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Reads per-app foreground duration via UsageStatsManager to enforce daily screen quotas.',
-      isRuntime: true,
-    },
-    {
-      id: 'overlay',
-      categoryName: 'Bedtime & Limit Lock Overlay',
-      icon: 'ShieldAlert',
-      permissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
-      status: child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isOnline ? 100 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Displays DeviceLockedActivity when bedtime or app quotas trigger while keeping emergency dialing available.',
-      isRuntime: true,
-    },
-    {
-      id: 'webfilter',
-      categoryName: 'Local Web Content Firewall (VpnService)',
-      icon: 'Wifi',
-      permissions: ['android.permission.BIND_VPN_SERVICE'],
-      status: child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isOnline ? 100 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Enforces SafeSearch, category filters, and custom blocked domains on-device via local Android VpnService.',
-      isRuntime: true,
-    },
-    {
-      id: 'network',
-      categoryName: 'Foreground Policy Sync & Boot Recovery',
-      icon: 'Wifi',
-      permissions: [
-        'android.permission.INTERNET',
-        'android.permission.ACCESS_NETWORK_STATE',
-        'android.permission.FOREGROUND_SERVICE',
-        'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
-        'android.permission.FOREGROUND_SERVICE_LOCATION',
-        'android.permission.RECEIVE_BOOT_COMPLETED',
-      ],
-      status: child.isInternetPaused ? 'denied' : child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isInternetPaused ? 0 : child.isOnline ? 100 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Maintains visible foreground sync loop and restores protection cleanly after device restarts.',
-      isRuntime: false,
-    },
-    {
-      id: 'notifications',
-      categoryName: 'Persistent Disclosure & Alerts',
-      icon: 'Bell',
-      permissions: ['android.permission.POST_NOTIFICATIONS'],
-      status: child.isOnline ? 'granted' : 'pending',
-      syncHealthPercent: child.isOnline ? 100 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Displays the mandatory Google Play transparent monitoring notification, bedtime warnings, and parent alerts.',
-      isRuntime: true,
-    },
-    {
-      id: 'pairing_contacts',
-      categoryName: 'QR Pairing & Emergency Contacts',
-      icon: 'Camera',
-      permissions: [
-        'android.permission.CAMERA',
-        'android.permission.READ_CONTACTS',
-      ],
-      hardwareFeature: 'android.hardware.camera',
-      status: 'pending',
-      syncHealthPercent: child.isOnline ? 90 : 0,
-      lastSyncTime: child.lastSeen || 'Awaiting device sync',
-      description: 'Optional camera QR handshake during onboarding and read-only emergency contacts for SOS dialing.',
-      isRuntime: true,
-    },
-  ]);
-
-  // Real-time access events: starts empty until diagnostic probes or device audits run
   const [auditLogs, setAuditLogs] = useState<PermissionAccessEvent[]>([]);
+
+  // Play-Store-compliant subsystems derived live from COMPANION_MANIFEST_XML and current child telemetry
+  const permissionGroups = useMemo<ManifestPermissionGroup[]>(() => {
+    const syncLabel = lastProbeTime ?? child.lastSeen ?? 'Awaiting device sync';
+    const locationSyncLabel = child.location.updatedTime || syncLabel;
+    const baseStatus = child.isOnline ? 'granted' : 'pending';
+    const baseHealth = child.isOnline ? 100 : 0;
+
+    return [
+      {
+        id: 'location',
+        categoryName: 'GPS & Safe Zone Geofencing',
+        icon: 'MapPin',
+        permissions: [
+          'android.permission.ACCESS_FINE_LOCATION',
+          'android.permission.ACCESS_COARSE_LOCATION',
+          'android.permission.ACCESS_BACKGROUND_LOCATION',
+        ],
+        hardwareFeature: 'android.hardware.location.gps',
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: locationSyncLabel,
+        description:
+          'Transparent foreground & geofence boundary telemetry for Safe Zones with ongoing user notification.',
+        isRuntime: true,
+      },
+      {
+        id: 'usage',
+        categoryName: 'App Usage & Screen Time Enforcement',
+        icon: 'Clock',
+        permissions: ['android.permission.PACKAGE_USAGE_STATS'],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Reads per-app foreground duration via UsageStatsManager to enforce daily screen quotas.',
+        isRuntime: true,
+      },
+      {
+        id: 'overlay',
+        categoryName: 'Bedtime & Limit Lock Overlay',
+        icon: 'ShieldAlert',
+        permissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Displays DeviceLockedActivity when bedtime or app quotas trigger while keeping emergency dialing available.',
+        isRuntime: true,
+      },
+      {
+        id: 'webfilter',
+        categoryName: 'Local Web Content Firewall (VpnService)',
+        icon: 'Wifi',
+        permissions: ['android.permission.BIND_VPN_SERVICE'],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Enforces SafeSearch, category filters, and custom blocked domains on-device via local Android VpnService.',
+        isRuntime: true,
+      },
+      {
+        id: 'network',
+        categoryName: 'Foreground Policy Sync & Boot Recovery',
+        icon: 'Wifi',
+        permissions: [
+          'android.permission.INTERNET',
+          'android.permission.ACCESS_NETWORK_STATE',
+          'android.permission.FOREGROUND_SERVICE',
+          'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+          'android.permission.FOREGROUND_SERVICE_LOCATION',
+          'android.permission.RECEIVE_BOOT_COMPLETED',
+        ],
+        status: child.isInternetPaused ? 'denied' : baseStatus,
+        syncHealthPercent: child.isInternetPaused ? 0 : baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Maintains visible foreground sync loop and restores protection cleanly after device restarts.',
+        isRuntime: false,
+      },
+      {
+        id: 'notifications',
+        categoryName: 'Persistent Disclosure & Alerts',
+        icon: 'Bell',
+        permissions: ['android.permission.POST_NOTIFICATIONS'],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Displays the mandatory Google Play transparent monitoring notification, bedtime warnings, and parent alerts.',
+        isRuntime: true,
+      },
+      {
+        id: 'pairing_contacts',
+        categoryName: 'Camera & QR Pairing Check-In',
+        icon: 'Camera',
+        permissions: ['android.permission.CAMERA', 'android.permission.READ_CONTACTS'],
+        hardwareFeature: 'android.hardware.camera',
+        status: child.isOnline ? 'granted' : 'pending',
+        syncHealthPercent: child.isOnline ? 90 : 0,
+        lastSyncTime: syncLabel,
+        description:
+          'Disclosed camera access for QR pairing handshake and consented safety check-ins (visible OS camera indicator always active) plus read-only SOS contacts.',
+        isRuntime: true,
+      },
+      {
+        id: 'microphone',
+        categoryName: 'Microphone (Disclosed Voice Check-In)',
+        icon: 'Mic',
+        permissions: [
+          'android.permission.RECORD_AUDIO',
+          'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+        ],
+        hardwareFeature: 'android.hardware.microphone',
+        status: 'pending',
+        syncHealthPercent: 0,
+        lastSyncTime: 'Requires per-session consent',
+        description:
+          'Optional foreground microphone permission for disclosed parent-child safety check-ins. Android displays the system microphone indicator whenever active.',
+        isRuntime: true,
+      },
+      {
+        id: 'screen_capture',
+        categoryName: 'Screenshot & Screen Record (MediaProjection)',
+        icon: 'Monitor',
+        permissions: ['android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION'],
+        status: 'pending',
+        syncHealthPercent: 0,
+        lastSyncTime: 'Per-session OS prompt required',
+        description:
+          'User-approved screenshot and screen recording via Android MediaProjectionManager / browser getDisplayMedia. Requires explicit system confirmation and visible casting badge each session.',
+        isRuntime: true,
+      },
+      {
+        id: 'remote_control',
+        categoryName: 'Remote Control Policy Commands',
+        icon: 'Lock',
+        permissions: [
+          'android.permission.SYSTEM_ALERT_WINDOW',
+          'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+        ],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Executes disclosed parent commands: lock/unlock screen, pause/resume internet, loud device alarm, on-screen notices, bonus screen time, and GPS ping.',
+        isRuntime: true,
+      },
+    ];
+  }, [child.isOnline, child.isInternetPaused, child.lastSeen, child.location.updatedTime, lastProbeTime]);
 
   const rawManifestXml = COMPANION_MANIFEST_XML;
 
@@ -167,43 +220,68 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     setTimeout(() => setCopiedManifest(false), 2000);
   };
 
-  const handleRunDiagnosticProbe = () => {
+  // Real server round-trip probe via GET /api/children/:childId/status
+  const handleRunDiagnosticProbe = async () => {
     setIsProbing(true);
-    setProbeSuccessMessage(null);
-    setTimeout(() => {
-      setIsProbing(false);
-      const now = new Date().toLocaleTimeString();
-      setProbeSuccessMessage(
-        `Probe completed at ${now}: All ${permissionGroups.length} Play-compliant Android subsystems verified.`
-      );
+    setProbeFeedback(null);
+    const startedAt = performance.now();
+    const now = new Date().toLocaleTimeString();
 
-      // Add a probe audit event
+    try {
+      const status = await api.childStatus(child.id);
+      const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+      setLastProbeTime(`Probed ${now}`);
+
+      const batteryText =
+        status.batteryLevel !== null ? `${status.batteryLevel}%` : 'No telemetry yet';
+      const summary = status.paired
+        ? status.isOnline
+          ? `Live probe (${latencyMs}ms): ${status.deviceModel || child.deviceName} online · ${status.heartbeatCount} heartbeats · Policy v${status.policyAckedVersion ?? 0}/v${status.policyVersion} · Battery ${batteryText}.`
+          : `Probe (${latencyMs}ms): Device paired but currently offline (${status.heartbeatCount} heartbeats recorded, last seen ${status.lastSeenAt ? new Date(status.lastSeenAt).toLocaleTimeString() : 'never'}).`
+        : `Probe (${latencyMs}ms): Profile registered on server, awaiting Android companion pairing.`;
+
+      setProbeFeedback({ ok: status.paired && status.isOnline, message: summary });
+
       const newEvent: PermissionAccessEvent = {
         id: `evt-${Date.now()}`,
         timestamp: `Today, ${now}`,
-        subsystem: 'System Diagnostic Probe',
-        permission: 'PLAY_SAFE_SUBSYSTEMS_PROBED',
-        triggerApp: 'Parent Dashboard Probe',
-        actionTaken: 'Allowed by Policy',
-        details: `Diagnostic verification probe roundtrip: ${permissionGroups.length}/${permissionGroups.length} Play-compliant subsystems synchronized with ${child.deviceName} (Battery: ${child.batteryLevel}%${child.isCharging ? ', Charging' : ''})`,
+        subsystem: 'Live Telemetry Probe',
+        permission: 'GET /api/children/:id/status',
+        triggerApp: 'Parent Dashboard',
+        actionTaken: status.isOnline ? 'Allowed by Policy' : 'Audited',
+        details: summary,
       };
       setAuditLogs((prev) => [newEvent, ...prev]);
+    } catch (error) {
+      const message = describeApiError(error);
+      setProbeFeedback({ ok: false, message: `Probe failed: ${message}` });
 
-      // Update sync times
-      setPermissionGroups((prev) =>
-        prev.map((g) => ({
-          ...g,
-          status: g.id === 'network' && child.isInternetPaused ? 'denied' : 'granted',
-          lastSyncTime: 'Just now',
-          syncHealthPercent: g.id === 'network' && child.isInternetPaused ? 0 : 100,
-        }))
-      );
-    }, 800);
+      const failedEvent: PermissionAccessEvent = {
+        id: `evt-${Date.now()}`,
+        timestamp: `Today, ${now}`,
+        subsystem: 'Live Telemetry Probe',
+        permission: 'GET /api/children/:id/status',
+        triggerApp: 'Parent Dashboard',
+        actionTaken: 'Blocked',
+        details: `Server probe failed: ${message}`,
+      };
+      setAuditLogs((prev) => [failedEvent, ...prev]);
+    } finally {
+      setIsProbing(false);
+    }
   };
 
   // RFC 4180 CSV export
   const exportCsv = () => {
-    const headers = ['Event ID', 'Timestamp', 'Subsystem', 'Permission', 'Triggering Application', 'Action Taken', 'Details'];
+    const headers = [
+      'Event ID',
+      'Timestamp',
+      'Subsystem',
+      'Permission',
+      'Triggering Application',
+      'Action Taken',
+      'Details',
+    ];
     const rows = auditLogs.map((log) => [
       `"${log.id}"`,
       `"${log.timestamp}"`,
@@ -219,10 +297,14 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `familyguard_permission_audit_${child.name.toLowerCase()}_${Date.now()}.csv`);
+    link.setAttribute(
+      'download',
+      `familyguard_permission_audit_${child.name.toLowerCase()}_${Date.now()}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const getSubsystemIcon = (iconName: string) => {
@@ -231,22 +313,16 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         return <MapPin className="w-5 h-5 text-emerald-400" />;
       case 'Wifi':
         return <Wifi className="w-5 h-5 text-teal-400" />;
-      case 'PhoneCall':
-        return <PhoneCall className="w-5 h-5 text-indigo-400" />;
-      case 'MessageSquare':
-        return <MessageSquare className="w-5 h-5 text-amber-400" />;
-      case 'Bluetooth':
-        return <Bluetooth className="w-5 h-5 text-sky-400" />;
       case 'Bell':
         return <Bell className="w-5 h-5 text-rose-400" />;
-      case 'Users':
-        return <Users className="w-5 h-5 text-cyan-400" />;
       case 'Camera':
         return <Camera className="w-5 h-5 text-purple-400" />;
       case 'Mic':
-        return <Mic className="w-5 h-5 text-pink-400" />;
-      case 'HardDrive':
-        return <HardDrive className="w-5 h-5 text-slate-300" />;
+        return <Mic className="w-5 h-5 text-amber-400" />;
+      case 'Monitor':
+        return <Monitor className="w-5 h-5 text-sky-400" />;
+      case 'Lock':
+        return <Lock className="w-5 h-5 text-emerald-400" />;
       case 'Clock':
         return <Clock className="w-5 h-5 text-indigo-400" />;
       default:
@@ -258,12 +334,23 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     permissionGroups.reduce((acc, g) => acc + g.syncHealthPercent, 0) / permissionGroups.length
   );
 
-  // Device Battery Metric & Low-Battery Alert State
+  // Device Battery Metric & Low-Battery Alert State (only flag low battery when telemetry has reported > 0% or online)
+  const hasBatteryTelemetry = child.isOnline || child.batteryLevel > 0 || child.isCharging;
   const clampedBattery = Math.max(0, Math.min(100, Math.round(child.batteryLevel)));
-  const isCriticalBattery = !child.isCharging && clampedBattery <= 10;
-  const isLowBattery = !child.isCharging && clampedBattery <= lowBatteryThreshold;
+  const isCriticalBattery = hasBatteryTelemetry && !child.isCharging && clampedBattery <= 10;
+  const isLowBattery = hasBatteryTelemetry && !child.isCharging && clampedBattery <= lowBatteryThreshold;
 
   const getBatteryMeta = () => {
+    if (!hasBatteryTelemetry) {
+      return {
+        label: 'Awaiting Telemetry',
+        icon: <BatteryMedium className="w-5 h-5 text-slate-400" />,
+        textClass: 'text-slate-400',
+        fillClass: 'fill-slate-600',
+        badgeClass: 'bg-slate-800 text-slate-300 border-slate-700',
+        cardBorderClass: 'border-slate-800',
+      };
+    }
     if (child.isCharging) {
       return {
         label: 'Charging',
@@ -317,13 +404,13 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   const batteryMeta = getBatteryMeta();
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Top Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-bold text-white">
-              Companion Device Permissions & Sync Readiness
+            <h2 className="text-base sm:text-lg font-bold text-white">
+              Companion Device Permissions &amp; Sync Readiness
             </h2>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               {permissionGroups.length} Play-Safe Subsystems
@@ -348,24 +435,25 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Real-time audit of Android manifest permissions configured on{' '}
-            <strong className="text-slate-200">{child.name}</strong>'s device ({child.deviceModel}).
+            Live audit of Android manifest permissions configured for{' '}
+            <strong className="text-slate-200">{child.name}</strong>&apos;s device ({child.deviceModel}).
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
           <button
             onClick={handleRunDiagnosticProbe}
             disabled={isProbing}
-            className="flex-1 md:flex-initial px-4 py-2 bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all"
+            className="min-h-[44px] px-4 py-2 bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isProbing ? 'animate-spin' : ''}`} />
-            <span>{isProbing ? 'Probing Subsystems...' : 'Run Diagnostics Probe'}</span>
+            <span>{isProbing ? 'Probing Server...' : 'Run Live Diagnostics Probe'}</span>
           </button>
 
           <button
             onClick={exportCsv}
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-xl border border-slate-700 flex items-center gap-2 transition-colors"
+            disabled={auditLogs.length === 0}
+            className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-teal-400" />
             <span>Export CSV</span>
@@ -401,7 +489,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
               </p>
               <p className="text-xs opacity-90">
                 Battery dropped at or below the {lowBatteryThreshold}% alert threshold. Android
-                Battery Saver / Doze mode may delay GPS geofence updates and background FCM syncs
+                Battery Saver / Doze mode may delay GPS geofence updates and background syncs
                 until the device is plugged in.
               </p>
             </div>
@@ -412,23 +500,35 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         </div>
       )}
 
-      {probeSuccessMessage && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-300 flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-          <span>{probeSuccessMessage}</span>
+      {probeFeedback && (
+        <div
+          className={`p-3 rounded-xl text-xs flex items-center gap-2 border ${
+            probeFeedback.ok
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}
+        >
+          {probeFeedback.ok ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+          )}
+          <span>{probeFeedback.message}</span>
         </div>
       )}
 
       {/* Telemetry Overview Grid: Sync Readiness + Device Battery Level */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Sync Readiness Progress Bar */}
-        <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 font-bold text-white">
+        <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-3">
+          <div className="flex items-center justify-between text-xs gap-2">
+            <div className="flex items-center gap-2 font-bold text-white flex-wrap">
               <span>Overall Telemetry Sync Readiness</span>
               <span className="text-slate-400 font-normal">({overallHealth}% functional)</span>
             </div>
-            <span className="font-mono font-bold text-teal-400">{overallHealth}%</span>
+            <span className="font-mono tabular-nums font-bold text-teal-400 shrink-0">
+              {overallHealth}%
+            </span>
           </div>
           <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
             <div
@@ -444,7 +544,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
 
         {/* Device Battery Telemetry Card */}
         <div
-          className={`lg:col-span-5 bg-slate-900 border ${batteryMeta.cardBorderClass} rounded-2xl p-5 flex flex-col justify-between space-y-3`}
+          className={`lg:col-span-5 bg-slate-900 border ${batteryMeta.cardBorderClass} rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-3`}
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -469,11 +569,15 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
             </div>
 
             <div className="text-right">
-              <span className={`font-mono text-lg font-extrabold ${batteryMeta.textClass}`}>
-                {clampedBattery}%
+              <span className={`font-mono tabular-nums text-lg font-extrabold ${batteryMeta.textClass}`}>
+                {hasBatteryTelemetry ? `${clampedBattery}%` : '—'}
               </span>
               <div className="text-[10px] text-slate-400">
-                {child.isCharging ? 'AC / USB Power' : 'On Battery'}
+                {!hasBatteryTelemetry
+                  ? 'Not paired'
+                  : child.isCharging
+                    ? 'AC / USB Power'
+                    : 'On Battery'}
               </div>
             </div>
           </div>
@@ -484,21 +588,22 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
               viewBox="0 0 100 10"
               className="w-full h-2.5 rounded-full overflow-visible"
               role="progressbar"
-              aria-valuenow={clampedBattery}
+              aria-valuenow={hasBatteryTelemetry ? clampedBattery : 0}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label={`Child device battery level ${clampedBattery}%`}
+              aria-label={`Child device battery level ${hasBatteryTelemetry ? `${clampedBattery}%` : 'unknown'}`}
             >
               <rect x="0" y="1" width="100" height="8" rx="4" className="fill-slate-800" />
-              <rect
-                x="0"
-                y="1"
-                width={Math.max(4, clampedBattery)}
-                height="8"
-                rx="4"
-                className={batteryMeta.fillClass}
-              />
-              {/* Low-battery threshold marker tick */}
+              {hasBatteryTelemetry && (
+                <rect
+                  x="0"
+                  y="1"
+                  width={Math.max(4, clampedBattery)}
+                  height="8"
+                  rx="4"
+                  className={batteryMeta.fillClass}
+                />
+              )}
               <rect
                 x={lowBatteryThreshold}
                 y="0"
@@ -512,7 +617,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
             </svg>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5 gap-2">
+          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5 gap-2 flex-wrap">
             <span>Last telemetry: {child.lastSeen}</span>
             <div className="flex items-center gap-1">
               <span className="text-slate-500">Alert ≤</span>
@@ -520,7 +625,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
                 <button
                   key={threshold}
                   onClick={() => setLowBatteryThreshold(threshold)}
-                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] transition-colors ${
+                  className={`min-h-[32px] px-2 py-1 rounded font-mono text-[10px] transition-colors ${
                     lowBatteryThreshold === threshold
                       ? 'bg-slate-700 text-amber-300 font-bold'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
@@ -534,7 +639,7 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         </div>
       </div>
 
-      {/* FCM Remote Push Sync History */}
+      {/* Remote Policy Push Sync History */}
       <SyncHistory
         child={child}
         events={syncHistory}
@@ -543,107 +648,100 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         onClearHistory={onClearSyncHistory}
       />
 
-      {/* Android Companion APK Project Builder */}
-      <AndroidApkBuilder
-        defaultPairingCode={child.pairingCode}
-        defaultChildName={child.name}
-      />
-
-      {/* 10 Subsystem Cards Grid */}
+      {/* Subsystem Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {permissionGroups.map((group) => {
-          return (
-            <div
-              key={group.id}
-              className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 hover:border-slate-700 transition-colors"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700/80 flex items-center justify-center flex-shrink-0">
-                    {getSubsystemIcon(group.icon)}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">{group.categoryName}</h3>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          group.status === 'granted'
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : group.status === 'pending'
+        {permissionGroups.map((group) => (
+          <div
+            key={group.id}
+            className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 hover:border-slate-700 transition-colors"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700/80 flex items-center justify-center flex-shrink-0">
+                  {getSubsystemIcon(group.icon)}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-white leading-snug">{group.categoryName}</h3>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        group.status === 'granted'
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          : group.status === 'pending'
                             ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                             : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                        }`}
-                      >
-                        {group.status === 'granted'
-                          ? 'Granted & Active'
-                          : group.status === 'pending'
-                          ? 'Consent Pending'
+                      }`}
+                    >
+                      {group.status === 'granted'
+                        ? 'Granted & Active'
+                        : group.status === 'pending'
+                          ? 'Awaiting Device Sync'
                           : 'Restricted by Rule'}
-                      </span>
-                      <span className="text-[11px] text-slate-400">Sync: {group.lastSyncTime}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <span className="font-mono text-xs font-bold text-teal-400">
-                    {group.syncHealthPercent}%
-                  </span>
-                  <div className="w-16 bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
-                    <div
-                      className="bg-teal-400 h-full rounded-full"
-                      style={{ width: `${group.syncHealthPercent}%` }}
-                    />
+                    </span>
+                    <span className="text-[11px] text-slate-400 truncate">Sync: {group.lastSyncTime}</span>
                   </div>
                 </div>
               </div>
 
-              <p className="text-xs text-slate-400 leading-relaxed">{group.description}</p>
-
-              {/* Permission Strings List */}
-              <div className="bg-slate-950/70 p-2.5 rounded-xl border border-slate-800/80 space-y-1">
-                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                  Declared Permissions in Manifest:
+              <div className="text-right shrink-0">
+                <span className="font-mono tabular-nums text-xs font-bold text-teal-400">
+                  {group.syncHealthPercent}%
                 </span>
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {group.permissions.map((p) => (
-                    <code
-                      key={p}
-                      className="text-[10px] font-mono bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded border border-slate-700"
-                    >
-                      {p.replace('android.permission.', '')}
-                    </code>
-                  ))}
+                <div className="w-14 sm:w-16 bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                  <div
+                    className="bg-teal-400 h-full rounded-full"
+                    style={{ width: `${group.syncHealthPercent}%` }}
+                  />
                 </div>
-                {group.hardwareFeature && (
-                  <div className="pt-1 text-[10px] text-slate-400 flex items-center gap-1 font-mono">
-                    <span className="text-teal-400">Feature:</span> {group.hardwareFeature.replace('android.hardware.', '')} (optional)
-                  </div>
-                )}
               </div>
             </div>
-          );
-        })}
+
+            <p className="text-xs text-slate-400 leading-relaxed">{group.description}</p>
+
+            {/* Permission Strings List */}
+            <div className="bg-slate-950/70 p-2.5 rounded-xl border border-slate-800/80 space-y-1">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                Declared Permissions in Manifest:
+              </span>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {group.permissions.map((p) => (
+                  <code
+                    key={p}
+                    className="text-[10px] font-mono bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded border border-slate-700 break-all"
+                  >
+                    {p.replace('android.permission.', '')}
+                  </code>
+                ))}
+              </div>
+              {group.hardwareFeature && (
+                <div className="pt-1 text-[10px] text-slate-400 flex items-center gap-1 font-mono">
+                  <span className="text-teal-400">Feature:</span>{' '}
+                  {group.hardwareFeature.replace('android.hardware.', '')} (optional)
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
 
       {/* Manifest XML Viewer */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Code2 className="w-5 h-5 text-teal-400" />
-            <h3 className="text-sm font-bold text-white">Active AndroidManifest.xml Specification</h3>
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Code2 className="w-5 h-5 text-teal-400 shrink-0" />
+            <h3 className="text-sm font-bold text-white truncate">Active AndroidManifest.xml Specification</h3>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={copyManifest}
-              className="text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 px-3 py-1.5 rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors"
             >
               <Copy className="w-3.5 h-3.5" />
               <span>{copiedManifest ? 'Copied XML!' : 'Copy XML'}</span>
             </button>
             <button
               onClick={() => setShowFullXml(!showFullXml)}
-              className="text-xs text-teal-400 hover:text-teal-300 flex items-center gap-1"
+              className="min-h-[40px] px-2.5 text-xs text-teal-400 hover:text-teal-300 flex items-center gap-1"
             >
               <span>{showFullXml ? 'Collapse' : 'Expand'}</span>
               {showFullXml ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -656,33 +754,36 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         </p>
 
         {showFullXml ? (
-          <pre className="bg-slate-950 p-4 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto border border-slate-800 max-h-96">
+          <pre className="w-full max-w-full bg-slate-950 p-3.5 sm:p-4 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto border border-slate-800 max-h-96">
             {rawManifestXml}
           </pre>
         ) : (
-          <div
+          <button
+            type="button"
             onClick={() => setShowFullXml(true)}
-            className="bg-slate-950 p-3 rounded-xl text-[11px] font-mono text-slate-400 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors flex items-center justify-between"
+            className="w-full min-w-0 overflow-hidden text-left bg-slate-950 p-3 rounded-xl text-[11px] font-mono text-slate-400 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
           >
-            <span>&lt;manifest ... {permissionGroups.length} Play-Safe Subsystems, VpnService &amp; ForegroundService declared &gt;</span>
-            <span className="text-teal-400 text-xs">Click to inspect full XML</span>
-          </div>
+            <span className="truncate block min-w-0 w-full sm:w-auto">
+              &lt;manifest ... {permissionGroups.length} Play-Safe Subsystems, VpnService &amp; ForegroundService &gt;
+            </span>
+            <span className="text-teal-400 text-xs shrink-0">Tap to inspect full XML</span>
+          </button>
         )}
       </div>
 
       {/* Permission Access Chronological Audit Log */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="space-y-0.5">
-            <h3 className="text-sm font-bold text-white">Chronological Permission Access Audit Log</h3>
+            <h3 className="text-sm font-bold text-white">Chronological Diagnostic Probe Log</h3>
             <p className="text-xs text-slate-400">
-              Verified record of diagnostic probes and telemetric permission checks.
+              Verified record of live backend telemetry probes for this child profile.
             </p>
           </div>
           {auditLogs.length > 0 && (
             <button
               onClick={exportCsv}
-              className="text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
+              className="min-h-[40px] self-start sm:self-auto text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download CSV</span>
@@ -692,52 +793,89 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
 
         {auditLogs.length === 0 ? (
           <div className="bg-slate-950/70 border border-dashed border-slate-800 rounded-xl p-6 text-center space-y-2">
-            <p className="text-xs font-semibold text-slate-200">No audit probe events recorded yet</p>
+            <p className="text-xs font-semibold text-slate-200">No diagnostic probes recorded yet</p>
             <p className="text-xs text-slate-400">
-              Click <strong>Run Diagnostics Probe</strong> above to verify subsystem sync health and log an entry.
+              Tap <strong>Run Live Diagnostics Probe</strong> above to verify real server telemetry and log an entry.
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400 font-semibold">
-                  <th className="pb-2.5 font-medium">Timestamp</th>
-                  <th className="pb-2.5 font-medium">Subsystem</th>
-                  <th className="pb-2.5 font-medium">Permission</th>
-                  <th className="pb-2.5 font-medium">Trigger</th>
-                  <th className="pb-2.5 font-medium">Status</th>
-                  <th className="pb-2.5 font-medium">Audit Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {auditLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-850/50 transition-colors">
-                    <td className="py-2.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                      {log.timestamp}
-                    </td>
-                    <td className="py-2.5 font-semibold text-white whitespace-nowrap">
-                      {log.subsystem}
-                    </td>
-                    <td className="py-2.5 font-mono text-[11px] text-teal-300 whitespace-nowrap">
-                      {log.permission}
-                    </td>
-                    <td className="py-2.5 text-slate-300 whitespace-nowrap">
-                      {log.triggerApp}
-                    </td>
-                    <td className="py-2.5 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        {log.actionTaken}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-slate-400 text-[11px]">
-                      {log.details}
-                    </td>
+          <>
+            {/* Mobile Stacked Cards (< md) */}
+            <div className="md:hidden space-y-3">
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-slate-400">{log.timestamp}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        log.actionTaken === 'Allowed by Policy'
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                          : log.actionTaken === 'Blocked'
+                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                            : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                      }`}
+                    >
+                      {log.actionTaken}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-white">{log.subsystem}</div>
+                  <code className="block font-mono text-[11px] text-teal-300 break-all">
+                    {log.permission}
+                  </code>
+                  <p className="text-[11px] text-slate-400 leading-relaxed break-words">
+                    {log.details}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs min-w-[600px]">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400 font-semibold">
+                    <th className="pb-2.5 pr-3 font-medium">Timestamp</th>
+                    <th className="pb-2.5 pr-3 font-medium">Subsystem</th>
+                    <th className="pb-2.5 pr-3 font-medium">Endpoint</th>
+                    <th className="pb-2.5 pr-3 font-medium">Status</th>
+                    <th className="pb-2.5 font-medium">Details</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                        {log.timestamp}
+                      </td>
+                      <td className="py-2.5 pr-3 font-semibold text-white whitespace-nowrap">
+                        {log.subsystem}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-[11px] text-teal-300 whitespace-nowrap">
+                        {log.permission}
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            log.actionTaken === 'Allowed by Policy'
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                              : log.actionTaken === 'Blocked'
+                                ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                                : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                          }`}
+                        >
+                          {log.actionTaken}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-slate-400 text-[11px]">{log.details}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

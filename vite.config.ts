@@ -19,7 +19,40 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : { ignored: ['**/server/data/**'] },
       proxy: {
         '/api': { target: `http://127.0.0.1:${process.env.API_PORT || 3001}`, changeOrigin: false },
-        '/ws': { target: `ws://127.0.0.1:${process.env.API_PORT || 3001}`, ws: true },
+        '/ws': {
+          target: `ws://127.0.0.1:${process.env.API_PORT || 3001}`,
+          ws: true,
+          configure: (proxy) => {
+            const isTransientSocketError = (err: NodeJS.ErrnoException | undefined) =>
+              err?.code === 'EPIPE' || err?.code === 'ECONNRESET' || err?.code === 'ECONNREFUSED';
+
+            proxy.on('error', (err, _req, res) => {
+              if (isTransientSocketError(err as NodeJS.ErrnoException)) {
+                if (res && 'destroyed' in res && !res.destroyed) {
+                  res.destroy();
+                }
+                return;
+              }
+              console.error('[vite ws proxy error]', err.message);
+            });
+
+            proxy.on('proxyReqWs', (_proxyReq, _req, socket) => {
+              socket.on('error', (err) => {
+                if (!isTransientSocketError(err as NodeJS.ErrnoException)) {
+                  console.error('[vite ws client socket error]', err.message);
+                }
+              });
+            });
+
+            proxy.on('open', (proxySocket) => {
+              proxySocket.on('error', (err) => {
+                if (!isTransientSocketError(err as NodeJS.ErrnoException)) {
+                  console.error('[vite ws target socket error]', err.message);
+                }
+              });
+            });
+          },
+        },
         '/usb-api': { target: `http://127.0.0.1:${process.env.API_PORT || 3001}`, changeOrigin: false },
       },
     },

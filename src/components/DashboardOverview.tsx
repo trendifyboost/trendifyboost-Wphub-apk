@@ -13,13 +13,12 @@ import {
   XCircle,
   Smartphone,
   AlertCircle,
-  QrCode,
   Copy,
-  ExternalLink,
   ChevronRight,
   Moon,
   Sparkles,
   RefreshCw,
+  QrCode,
 } from 'lucide-react';
 import { AppIcon } from './AppIcon';
 
@@ -35,7 +34,10 @@ interface DashboardOverviewProps {
   onApproveRequest: (requestId: string, minutes: number) => void;
   onRejectRequest: (requestId: string) => void;
   onNavigateTab: (tab: 'remote' | 'apk' | 'screentime' | 'apps' | 'webfilter' | 'location' | 'alerts') => void;
+  isPaired?: boolean;
   onRegeneratePairingCode?: (childId: string) => Promise<string> | void;
+  onUnpairDevice?: (childId: string) => Promise<void> | void;
+  onOpenConnectLink?: () => void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -50,10 +52,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onApproveRequest,
   onRejectRequest,
   onNavigateTab,
+  isPaired = false,
   onRegeneratePairingCode,
+  onUnpairDevice,
+  onOpenConnectLink,
 }) => {
   const [copiedCode, setCopiedCode] = React.useState(false);
   const [regenerating, setRegenerating] = React.useState(false);
+  const [unpairing, setUnpairing] = React.useState(false);
   const [nowTick, setNowTick] = React.useState(() => Date.now());
 
   React.useEffect(() => {
@@ -85,6 +91,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     }
   };
 
+  const handleUnpair = async () => {
+    if (!onUnpairDevice) return;
+    setUnpairing(true);
+    try {
+      await onUnpairDevice(child.id);
+    } catch {
+      // App surfaces the error toast
+    } finally {
+      setUnpairing(false);
+    }
+  };
+
   const usedHours = Math.floor(child.screenTimeTodayMinutes / 60);
   const usedMinutes = child.screenTimeTodayMinutes % 60;
   const limitHours = Math.floor(child.dailyLimitMinutes / 60);
@@ -104,12 +122,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const currentSafeZone = safeZones.find((z) => z.id === child.currentZoneId);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Child Hero Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6 relative z-10">
           {/* Child Identity & Status */}
           <div className="flex items-start sm:items-center gap-4">
             <div className="relative">
@@ -172,96 +190,141 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 </span>
               </div>
 
-              {/* Pairing Code info */}
+              {/* Pairing Code / Paired Status info */}
               <div className="pt-2 flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-slate-400">Pairing Code:</span>
-                {child.pairingCode ? (
-                  <span
-                    className={`font-mono text-xs font-bold px-2 py-0.5 rounded border tracking-wider ${
-                      codeExpired
-                        ? 'bg-slate-800 text-slate-500 border-slate-700 line-through'
-                        : 'bg-slate-800 text-emerald-400 border-slate-700'
-                    }`}
-                  >
-                    {child.pairingCode}
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-500 italic">
-                    {child.pairingStatus === 'pending' ? 'requesting…' : 'none'}
-                  </span>
-                )}
-
-                {remainingSeconds !== null && !codeExpired && (
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    expires in {Math.floor(remainingSeconds / 60)}m {String(remainingSeconds % 60).padStart(2, '0')}s
-                  </span>
-                )}
-                {codeExpired && (
-                  <span className="text-[11px] text-rose-400 font-semibold">Expired</span>
-                )}
-                {child.pairingStatus === 'local' && (
-                  <span className="text-[11px] text-amber-400 font-semibold" title={child.pairingWarning}>
-                    local only
-                  </span>
-                )}
-
-                {child.pairingCode && !codeExpired && (
-                  <button
-                    onClick={handleCopyPairingCode}
-                    className="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
-                    title="Copy Pairing Code for Child App"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>{copiedCode ? 'Copied!' : 'Copy'}</span>
-                  </button>
-                )}
-
-                {onRegeneratePairingCode && (
-                  <button
-                    onClick={handleRegenerate}
-                    disabled={regenerating}
-                    className={`text-xs flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
-                      codeExpired || !child.pairingCode
-                        ? 'text-amber-400 hover:text-amber-300 hover:bg-slate-800 font-semibold'
-                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    } ${regenerating ? 'opacity-60 cursor-wait' : ''}`}
-                    title="Regenerate pairing code (invalidates the previous one)"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
-                    <span>
-                      {regenerating
-                        ? 'Regenerating…'
-                        : codeExpired || !child.pairingCode
-                        ? 'Generate Code'
-                        : 'Regenerate'}
+                {isPaired ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Permanently Connected</span>
                     </span>
-                  </button>
+                    {onOpenConnectLink && (
+                      <button
+                        type="button"
+                        onClick={onOpenConnectLink}
+                        className="min-h-[32px] text-xs flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/30 font-semibold transition-colors"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>Connection Details</span>
+                      </button>
+                    )}
+                    {onUnpairDevice && (
+                      <button
+                        onClick={handleUnpair}
+                        disabled={unpairing}
+                        className={`min-h-[32px] text-xs flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors ${
+                          unpairing ? 'opacity-60 cursor-wait' : ''
+                        }`}
+                        title="Revoke current device token and issue a fresh 6-digit pairing code"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${unpairing ? 'animate-spin' : ''}`} />
+                        <span>{unpairing ? 'Unpairing…' : 'Unpair & Re-pair'}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span className="text-xs text-slate-400">Pairing Code:</span>
+                    {child.pairingCode ? (
+                      <span
+                        className={`font-mono text-xs font-bold px-2 py-0.5 rounded border tracking-wider tabular-nums ${
+                          codeExpired
+                            ? 'bg-slate-800 text-slate-500 border-slate-700 line-through'
+                            : 'bg-slate-800 text-emerald-400 border-slate-700'
+                        }`}
+                      >
+                        {child.pairingCode}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500 italic">
+                        {child.pairingStatus === 'pending' ? 'requesting…' : 'none'}
+                      </span>
+                    )}
+
+                    {remainingSeconds !== null && !codeExpired && (
+                      <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        expires in {Math.floor(remainingSeconds / 60)}m {String(remainingSeconds % 60).padStart(2, '0')}s
+                      </span>
+                    )}
+                    {codeExpired && (
+                      <span className="text-[11px] text-rose-400 font-semibold">Expired</span>
+                    )}
+                    {child.pairingStatus === 'local' && (
+                      <span className="text-[11px] text-amber-400 font-semibold" title={child.pairingWarning}>
+                        local only
+                      </span>
+                    )}
+
+                    {child.pairingCode && !codeExpired && (
+                      <button
+                        onClick={handleCopyPairingCode}
+                        className="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-800 transition-colors"
+                        title="Copy Pairing Code for Child App"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedCode ? 'Copied!' : 'Copy'}</span>
+                      </button>
+                    )}
+
+                    {onRegeneratePairingCode && (
+                      <button
+                        onClick={handleRegenerate}
+                        disabled={regenerating}
+                        className={`text-xs flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                          codeExpired || !child.pairingCode
+                            ? 'text-amber-400 hover:text-amber-300 hover:bg-slate-800 font-semibold'
+                            : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                        } ${regenerating ? 'opacity-60 cursor-wait' : ''}`}
+                        title="Regenerate pairing code (invalidates the previous one)"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
+                        <span>
+                          {regenerating
+                            ? 'Regenerating…'
+                            : codeExpired || !child.pairingCode
+                            ? 'Generate Code'
+                            : 'Regenerate'}
+                        </span>
+                      </button>
+                    )}
+                    {onOpenConnectLink && (
+                      <button
+                        type="button"
+                        onClick={onOpenConnectLink}
+                        className="min-h-[32px] text-xs font-bold flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 shadow-sm shadow-emerald-500/20 transition-all"
+                        title="Generate Unique URL and QR Code to send to child device"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>Share Link &amp; QR</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
           </div>
 
           {/* Quick Action Command Panel */}
-          <div className="flex flex-wrap items-center gap-2.5 bg-slate-800/60 p-3 rounded-xl border border-slate-700/50">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 bg-slate-800/60 p-2.5 sm:p-3 rounded-xl border border-slate-700/50">
             {/* Pause / Resume Internet */}
             <button
               id="btn-pause-internet"
               onClick={() => onTogglePauseInternet(child.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-all shadow-sm ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-all shadow-sm ${
                 child.isInternetPaused
                   ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-amber-500/20'
-                  : 'bg-slate-700 hover:bg-slate-650 text-white hover:border-slate-500'
+                  : 'bg-slate-700 hover:bg-slate-600 text-white hover:border-slate-500'
               }`}
             >
               {child.isInternetPaused ? (
                 <>
-                  <PlayCircle className="w-4 h-4" />
-                  <span>Resume Internet</span>
+                  <PlayCircle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Resume Net</span>
                 </>
               ) : (
                 <>
-                  <PauseCircle className="w-4 h-4 text-amber-400" />
-                  <span>Pause Internet</span>
+                  <PauseCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="truncate">Pause Net</span>
                 </>
               )}
             </button>
@@ -270,43 +333,43 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <button
               id="btn-toggle-bedtime"
               onClick={() => onToggleBedtime(child.id)}
-              className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm border transition-all ${
+              className={`min-h-[44px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm border transition-all ${
                 child.isBedtimeActive
                   ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
-                  : 'bg-slate-800 text-slate-300 hover:text-white border-slate-700 hover:bg-slate-750'
+                  : 'bg-slate-800 text-slate-300 hover:text-white border-slate-700 hover:bg-slate-700'
               }`}
             >
-              <Moon className="w-4 h-4 text-indigo-400" />
-              <span>{child.isBedtimeActive ? 'Unlock Bedtime' : 'Bedtime Now'}</span>
+              <Moon className="w-4 h-4 text-indigo-400 shrink-0" />
+              <span className="truncate">{child.isBedtimeActive ? 'Unlock' : 'Bedtime'}</span>
             </button>
 
             {/* Grant +15m / +30m */}
             <button
               id="btn-bonus-15"
               onClick={() => onAddBonusMinutes(child.id, 15)}
-              className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-750 text-slate-200 hover:text-white border border-slate-700 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors"
+              className="min-h-[44px] flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors"
               title="Add 15 minutes of extra screen time today"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>+15m</span>
             </button>
 
             <button
               id="btn-bonus-30"
               onClick={() => onAddBonusMinutes(child.id, 30)}
-              className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-750 text-slate-200 hover:text-white border border-slate-700 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors"
+              className="min-h-[44px] flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors"
               title="Add 30 minutes of extra screen time today"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>+30m</span>
             </button>
 
             <button
               onClick={() => onNavigateTab('remote')}
-              className="flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
+              className="col-span-2 sm:col-span-1 min-h-[44px] flex items-center justify-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
               title="Open Remote Android Control"
             >
-              <Smartphone className="w-4 h-4" />
+              <Smartphone className="w-4 h-4 shrink-0" />
               <span>Remote Control</span>
             </button>
           </div>
@@ -356,9 +419,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       )}
 
       {/* Main Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
         {/* Card 1: Screen Time Today */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-slate-400 uppercase tracking-wider">Screen Time Today</span>
@@ -573,7 +636,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           <div className="space-y-3">
             {apps.slice(0, 4).map((app) => {
-              const appPercent = app.dailyLimitMinutes > 0 ? Math.min(100, Math.round((app.usedMinutesToday / app.dailyLimitMinutes) * 100)) : 100;
               const isOver = app.status === 'blocked' || (app.dailyLimitMinutes > 0 && app.usedMinutesToday >= app.dailyLimitMinutes);
 
               return (

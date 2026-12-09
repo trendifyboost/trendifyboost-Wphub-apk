@@ -88,19 +88,24 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe shadow-2xl space-y-4">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-lg font-bold text-white">Add Child Profile</h2>
+            <h2 className="text-base sm:text-lg font-bold text-white">Add Child Profile</h2>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+          >
             ✕
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div>
             <label className="block text-slate-300 font-semibold mb-1">Child&apos;s Name</label>
             <input
@@ -109,7 +114,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
               placeholder="Enter child's name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+              className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
             />
           </div>
 
@@ -122,7 +127,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
                 max="18"
                 value={age}
                 onChange={(e) => setAge(Number(e.target.value))}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div>
@@ -132,12 +137,12 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
                 placeholder="e.g. Grade 5"
                 value={grade}
                 onChange={(e) => setGrade(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Device Label (Optional)</label>
               <input
@@ -145,7 +150,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
                 placeholder="e.g. Android Phone"
                 value={deviceName}
                 onChange={(e) => setDeviceName(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div>
@@ -155,7 +160,7 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
                 placeholder="Auto-detected on pair"
                 value={deviceModel}
                 onChange={(e) => setDeviceModel(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
@@ -171,21 +176,21 @@ export const AddChildModal: React.FC<AddChildModalProps> = ({
               step="15"
               value={dailyLimit}
               onChange={(e) => setDailyLimit(Number(e.target.value))}
-              className="w-full accent-emerald-500 bg-slate-700 h-2 rounded-lg cursor-pointer"
+              className="w-full accent-emerald-500 bg-slate-700 h-2.5 rounded-lg cursor-pointer"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 font-semibold"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-slate-300 hover:text-white bg-slate-800 font-semibold"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
             >
               Create Profile &amp; Request Code
             </button>

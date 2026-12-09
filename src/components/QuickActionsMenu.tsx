@@ -89,15 +89,22 @@ export const QuickActionsMenu: React.FC<QuickActionsMenuProps> = ({
     setIsOpen(false);
   };
 
+  const batteryText =
+    child.isOnline || child.batteryLevel > 0 || child.isCharging ? `${child.batteryLevel}%` : '—';
+  const locationSubtext =
+    child.location.accuracyMeters > 0
+      ? `${child.location.updatedTime} · ±${child.location.accuracyMeters}m`
+      : 'Awaiting GPS fix';
+
   return (
-    <div ref={containerRef} className="fixed bottom-4 left-4 z-40 flex flex-col items-start">
+    <div ref={containerRef} className="fixed bottom-20 md:bottom-4 left-3 md:left-4 z-40 flex flex-col items-start">
       {/* Upward Command Popover */}
       <div
         id="quick-actions-popover"
         role="menu"
         aria-label={`Quick actions for ${child.name}`}
         aria-hidden={!isOpen}
-        className={`mb-2.5 w-72 sm:w-80 origin-bottom-left rounded-2xl bg-slate-900/95 backdrop-blur-md border border-slate-800 shadow-2xl p-3 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+        className={`mb-2.5 w-[calc(100vw-1.5rem)] max-w-xs sm:w-80 origin-bottom-left rounded-2xl bg-slate-900/95 backdrop-blur-md border border-slate-800 shadow-2xl p-3 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
           isOpen
             ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
             : 'opacity-0 translate-y-2 scale-95 pointer-events-none'
@@ -116,7 +123,7 @@ export const QuickActionsMenu: React.FC<QuickActionsMenuProps> = ({
             </p>
           </div>
           <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
-            {child.batteryLevel}%
+            {batteryText}
           </span>
         </div>
 
@@ -175,7 +182,7 @@ export const QuickActionsMenu: React.FC<QuickActionsMenuProps> = ({
                 {isRefreshingLocation ? 'Refreshing Location…' : 'Refresh Location'}
               </div>
               <div className="text-[11px] text-slate-400 truncate font-mono tabular-nums">
-                {child.location.updatedTime} · ±{child.location.accuracyMeters}m
+                {locationSubtext}
               </div>
             </div>
           </button>
@@ -211,7 +218,7 @@ export const QuickActionsMenu: React.FC<QuickActionsMenuProps> = ({
         aria-expanded={isOpen}
         aria-controls="quick-actions-popover"
         aria-haspopup="menu"
-        className={`min-h-[44px] px-4 py-2.5 rounded-2xl text-xs font-semibold shadow-xl border transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 active:scale-[0.98] ${
+        className={`min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-2xl text-xs font-semibold shadow-xl border transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 active:scale-[0.98] ${
           isOpen
             ? 'bg-teal-500 text-slate-950 border-teal-400 shadow-teal-500/20'
             : isLocked
@@ -226,7 +233,7 @@ export const QuickActionsMenu: React.FC<QuickActionsMenuProps> = ({
         ) : (
           <Zap className="w-4 h-4 text-teal-400 shrink-0" />
         )}
-        <span>{isOpen ? 'Close' : isLocked ? 'Quick Actions · Locked' : 'Quick Actions'}</span>
+        <span>{isOpen ? 'Close' : isLocked ? 'Locked' : 'Quick Actions'}</span>
         {!isOpen && <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
       </button>
     </div>

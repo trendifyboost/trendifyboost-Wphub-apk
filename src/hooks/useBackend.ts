@@ -4,11 +4,20 @@ import { api } from '../lib/apiClient';
 
 export type BackendStatus = 'connecting' | 'online' | 'offline';
 
+export interface LiveSosEvent {
+  childId: string;
+  triggeredAt: string;
+  message: string;
+  location: ServerChildView['location'];
+}
+
 export interface BackendState {
   status: BackendStatus;
   serverChildren: Record<string, ServerChildView>;
   serverCommands: Record<string, RemoteCommandDto[]>;
+  latestSos: LiveSosEvent | null;
   lastEventAt: number | null;
+  refresh: () => Promise<void>;
   setChildCommands: (childId: string, commands: RemoteCommandDto[]) => void;
   upsertCommand: (command: RemoteCommandDto) => void;
 }
@@ -23,14 +32,22 @@ function mergeCommandList(existing: RemoteCommandDto[], incoming: RemoteCommandD
   return next;
 }
 
-export function useBackend(): BackendState {
+export function useBackend(ownerId?: string): BackendState {
   const [status, setStatus] = useState<BackendStatus>('connecting');
   const [serverChildren, setServerChildren] = useState<Record<string, ServerChildView>>({});
   const [serverCommands, setServerCommands] = useState<Record<string, RemoteCommandDto[]>>({});
+  const [latestSos, setLatestSos] = useState<LiveSosEvent | null>(null);
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
   const childrenRef = useRef<Record<string, ServerChildView>>({});
+  const probeRef = useRef<(() => Promise<void>) | null>(null);
+
+  const refresh = async (): Promise<void> => {
+    if (probeRef.current) {
+      await probeRef.current();
+    }
+  };
 
   const upsertCommand = (command: RemoteCommandDto): void => {
     setServerCommands((prev) => ({
@@ -90,6 +107,17 @@ export function useBackend(): BackendState {
             location: event.location,
           });
           break;
+        case 'device.sos':
+          setLatestSos({
+            childId: event.childId,
+            triggeredAt: event.triggeredAt,
+            message: event.message,
+            location: event.location,
+          });
+          if (event.location) {
+            patch(event.childId, { location: event.location, isOnline: true, lastSeenAt: event.triggeredAt });
+          }
+          break;
         case 'device.offline':
           patch(event.childId, { isOnline: false, lastSeenAt: event.lastSeenAt });
           break;
@@ -136,7 +164,7 @@ export function useBackend(): BackendState {
       socket.onclose = () => {
         if (socketRef.current === socket) socketRef.current = null;
         if (disposed) return;
-        setStatus('offline');
+        void probe();
         scheduleReconnect();
       };
       socket.onerror = () => socket.close();
@@ -146,16 +174,19 @@ export function useBackend(): BackendState {
       try {
         await api.health();
         if (disposed) return;
-        const list = await api.listChildren();
+        const list = await api.listChildren(ownerId);
         if (disposed) return;
         setChildren(Object.fromEntries(list.children.map((child) => [child.childId, child])));
+        setStatus('online');
       } catch {
         if (!disposed) setStatus('offline');
       }
     };
+    probeRef.current = probe;
 
     const onVisibilityChange = (): void => {
       if (document.visibilityState !== 'visible') return;
+      void probe();
       if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) return;
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
@@ -170,12 +201,13 @@ export function useBackend(): BackendState {
 
     return () => {
       disposed = true;
+      probeRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, []);
+  }, [ownerId]);
 
-  return { status, serverChildren, serverCommands, lastEventAt, setChildCommands, upsertCommand };
+  return { status, serverChildren, serverCommands, latestSos, lastEventAt, refresh, setChildCommands, upsertCommand };
 }

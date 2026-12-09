@@ -319,6 +319,28 @@ test('REST + WebSocket pairing flow', async (t) => {
     const regenerated = await call('/api/children/child-1/pairing-code', { method: 'POST' });
     assert.equal(regenerated.status, 200);
     assert.match(regenerated.body.pairingCode, /^\d{6}$/);
+
+    // Pairing accepts codes formatted with spaces or dashes (e.g. "123-456")
+    const formattedCode = `${regenerated.body.pairingCode.slice(0, 3)}-${regenerated.body.pairingCode.slice(3)}`;
+    const rePaired = await call(
+      '/api/device/pair',
+      jsonInit({ pairingCode: formattedCode, deviceUid: 'emu-2', deviceModel: 'Pixel 8' })
+    );
+    assert.equal(rePaired.status, 200);
+    assert.equal(rePaired.body.status, 'paired');
+    const secondToken = rePaired.body.deviceToken as string;
+
+    // Dashboard unpair revokes the token and immediately issues a fresh pairing code
+    const dashUnpaired = await call('/api/children/child-1/unpair', { method: 'POST' });
+    assert.equal(dashUnpaired.status, 200);
+    assert.equal(dashUnpaired.body.ok, true);
+    assert.match(dashUnpaired.body.pairingCode, /^\d{6}$/);
+
+    const secondRevoked = await call('/api/device/policy', {
+      headers: { authorization: `Bearer ${secondToken}` },
+    });
+    assert.equal(secondRevoked.status, 403);
+    assert.equal(secondRevoked.body.error.code, 'token_revoked');
   });
 
   await t.test('malformed JSON and unknown routes fail cleanly', async () => {

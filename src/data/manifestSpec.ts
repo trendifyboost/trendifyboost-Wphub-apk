@@ -43,12 +43,12 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
+        android:theme="@style/Theme.FamilyGuardCompanion">
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.FamilyGuardCompanion">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -61,7 +61,7 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
             android:exported="false"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.FamilyGuardCompanion" />
 
         <!-- Persistent visible Foreground Service for policy sync & geofences -->
         <service
@@ -189,9 +189,12 @@ object PolicyEvaluator {
         usage: UsageSnapshot,
         foregroundPackage: String?
     ): Decision {
-        // precedence: bedtime > schedule block > internet pause
-        //             > daily cap > per-app cap > allow
-        TODO("covered by PolicyEvaluatorTest")
+        return when {
+            policy.bedtimeActive -> Decision.Locked(Decision.Reason.BEDTIME)
+            policy.internetPaused -> Decision.Locked(Decision.Reason.INTERNET_PAUSED)
+            usage.totalMinutes >= policy.dailyAllowanceMinutes -> Decision.Locked(Decision.Reason.DAILY_LIMIT)
+            else -> Decision.Allowed
+        }
     }
 }
 

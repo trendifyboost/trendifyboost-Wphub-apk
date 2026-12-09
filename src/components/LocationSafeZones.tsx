@@ -2,14 +2,10 @@ import React, { useState } from 'react';
 import { ChildProfile, SafeZone } from '../types';
 import {
   MapPin,
-  Shield,
   Plus,
   Trash2,
   Navigation,
-  CheckCircle2,
-  Bell,
   RefreshCw,
-  Clock,
   Compass,
   Radio,
 } from 'lucide-react';
@@ -73,11 +69,11 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div>
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            <MapPin className="w-5 h-5 text-rose-400" />
-            Live Location & Safe Zones (Geofencing)
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-4 sm:p-5 rounded-2xl">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+            <MapPin className="w-5 h-5 text-rose-400 shrink-0" />
+            <span>Live Location &amp; Safe Zones</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">
             Real-time GPS tracking, safe geofence boundaries, and arrival/departure notifications for{' '}
@@ -85,29 +81,29 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           <button
             onClick={handleRefresh}
             disabled={isLocating}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-slate-200 hover:text-white border border-slate-700 transition-colors"
+            className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-slate-200 hover:text-white border border-slate-700 transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin text-teal-400' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLocating ? 'animate-spin text-teal-400' : ''}`} />
             <span>{isLocating ? 'Pinging GPS...' : 'Locate Now'}</span>
           </button>
 
           <button
             onClick={() => setIsAddingZone(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition-all shadow-sm shadow-rose-600/20"
+            className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition-all shadow-sm shadow-rose-600/20"
           >
-            <Plus className="w-4 h-4" /> Add Safe Zone
+            <Plus className="w-4 h-4 shrink-0" /> Add Safe Zone
           </button>
         </div>
       </div>
 
       {/* Interactive Map Visualizer */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 overflow-hidden">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Live Location Status</span>
             <span
               className={`flex items-center gap-1 text-xs font-mono px-2 py-0.5 rounded border ${
@@ -116,7 +112,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                   : 'text-slate-400 bg-slate-800/60 border-slate-700'
               }`}
             >
-              <Radio className="w-3 h-3" />{' '}
+              <Radio className="w-3 h-3 shrink-0" />{' '}
               {hasGpsFix ? `GPS Fix (±${child.location.accuracyMeters}m)` : 'Awaiting GPS telemetry'}
             </span>
           </div>
@@ -126,7 +122,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
         </div>
 
         {/* Vector Stylized Map Canvas */}
-        <div className="h-80 sm:h-96 bg-slate-950 rounded-xl border border-slate-800 relative overflow-hidden flex items-center justify-center select-none">
+        <div className="h-72 sm:h-96 bg-slate-950 rounded-xl border border-slate-800 relative overflow-hidden flex items-center justify-center select-none">
           {/* Map Grid Pattern */}
           <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:24px_24px]" />
           <div className="absolute inset-0 opacity-10 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:4rem_4rem]" />
@@ -153,7 +149,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                   borderColor: zone.color,
                   backgroundColor: `${zone.color}15`,
                 }}
-                className="absolute w-44 h-44 sm:w-52 sm:h-52 rounded-full border-2 border-dashed flex flex-col items-center justify-center p-3 text-center transition-all pointer-events-auto shadow-lg"
+                className="absolute w-32 h-32 sm:w-52 sm:h-52 rounded-full border-2 border-dashed flex flex-col items-center justify-center p-2 sm:p-3 text-center transition-all pointer-events-auto shadow-lg"
               >
                 <div
                   className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white shadow-sm"
@@ -190,10 +186,10 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
           </div>
 
           {/* Map Overlay HUD */}
-          <div className="absolute bottom-3 left-3 bg-slate-900/90 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-700 text-xs text-slate-300 space-y-0.5">
-            <div className="flex items-center gap-1.5 font-bold text-white">
-              <Compass className="w-4 h-4 text-teal-400" />
-              <span>{child.location.address}</span>
+          <div className="absolute bottom-3 inset-x-3 sm:inset-x-auto sm:left-3 sm:max-w-md bg-slate-900/90 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-700 text-xs text-slate-300 space-y-0.5">
+            <div className="flex items-center gap-1.5 font-bold text-white min-w-0">
+              <Compass className="w-4 h-4 text-teal-400 shrink-0" />
+              <span className="truncate">{child.location.address}</span>
             </div>
             <div className="text-[10px] font-mono text-slate-400 tabular-nums">
               {hasGpsFix
@@ -209,27 +205,28 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
         {safeZones.map((zone) => (
           <div
             key={zone.id}
-            className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4"
+            className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4"
           >
             <div>
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <div
-                    className="w-3.5 h-3.5 rounded-full"
+                    className="w-3.5 h-3.5 rounded-full shrink-0"
                     style={{ backgroundColor: zone.color }}
                   />
-                  <h3 className="text-sm font-bold text-white">{zone.name}</h3>
+                  <h3 className="text-sm font-bold text-white truncate">{zone.name}</h3>
                 </div>
                 <button
                   onClick={() => onDeleteSafeZone(zone.id)}
-                  className="text-slate-400 hover:text-rose-400 transition-colors p-1"
+                  className="min-w-[40px] min-h-[40px] -mt-1.5 -mr-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors shrink-0"
                   title="Delete safe zone"
+                  aria-label={`Delete ${zone.name}`}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
 
-              <p className="text-xs text-slate-400 mt-2">{zone.address}</p>
+              <p className="text-xs text-slate-400 mt-1">{zone.address}</p>
             </div>
 
             <div className="space-y-2 pt-3 border-t border-slate-800 text-xs">
@@ -256,13 +253,14 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
 
       {/* Add Safe Zone Modal */}
       {isAddingZone && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h2 className="text-lg font-bold text-white">Create New Geofence Safe Zone</h2>
+              <h2 className="text-base sm:text-lg font-bold text-white">Create New Geofence Safe Zone</h2>
               <button
                 onClick={() => setIsAddingZone(false)}
-                className="text-slate-400 hover:text-white"
+                aria-label="Close modal"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
               >
                 ✕
               </button>
@@ -277,7 +275,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                   placeholder="e.g. Grandma's House, Soccer Club, Tuition"
                   value={zoneName}
                   onChange={(e) => setZoneName(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"
+                  className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-rose-500"
                 />
               </div>
 
@@ -288,7 +286,7 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                   placeholder="Enter street address or landmark"
                   value={zoneAddress}
                   onChange={(e) => setZoneAddress(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"
+                  className="w-full min-h-[44px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-sm text-white focus:outline-none focus:border-rose-500"
                 />
               </div>
 
@@ -312,23 +310,23 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <label className="min-h-[44px] px-3 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={alertEntry}
                     onChange={(e) => setAlertEntry(e.target.checked)}
-                    className="rounded text-rose-500 bg-slate-800 border-slate-700"
+                    className="w-4 h-4 rounded text-rose-500 bg-slate-800 border-slate-700"
                   />
                   <span>Alert on Arrival</span>
                 </label>
 
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <label className="min-h-[44px] px-3 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={alertExit}
                     onChange={(e) => setAlertExit(e.target.checked)}
-                    className="rounded text-rose-500 bg-slate-800 border-slate-700"
+                    className="w-4 h-4 rounded text-rose-500 bg-slate-800 border-slate-700"
                   />
                   <span>Alert on Departure</span>
                 </label>
@@ -338,13 +336,13 @@ export const LocationSafeZones: React.FC<LocationSafeZonesProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddingZone(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white"
+                  className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white"
+                  className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white"
                 >
                   Save Geofence
                 </button>

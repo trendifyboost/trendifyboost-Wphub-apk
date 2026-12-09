@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Ban,
   Package,
+  QrCode,
 } from 'lucide-react';
 import type {
   RemoteCommandAction,
@@ -39,6 +40,7 @@ interface RemoteControlPanelProps {
   ) => Promise<void>;
   onCancelCommand: (childId: string, commandId: string) => Promise<void>;
   onRefreshCommands: (childId: string) => Promise<void>;
+  onOpenConnectLink?: () => void;
   onOpenBuildApk: () => void;
   onOpenPRD: () => void;
 }
@@ -102,6 +104,7 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
   onDispatchCommand,
   onCancelCommand,
   onRefreshCommands,
+  onOpenConnectLink,
   onOpenBuildApk,
   onOpenPRD,
 }) => {
@@ -171,12 +174,12 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
       : 'Offline (commands queue until reconnect)';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Device Remote Session Header */}
-      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
-            <h1 className="text-xl font-bold text-white tracking-tight">
+            <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight">
               Remote Android Control — {child.name}
             </h1>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
@@ -196,11 +199,11 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 flex-wrap w-full lg:w-auto">
             <button
               type="button"
               onClick={onOpenPRD}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+              className="flex-1 lg:flex-initial min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
               <Smartphone className="w-4 h-4 text-teal-400 shrink-0" />
               <span>API &amp; Pairing Guide</span>
@@ -208,7 +211,7 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
             <button
               type="button"
               onClick={onOpenBuildApk}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
+              className="flex-1 lg:flex-initial min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
             >
               <Package className="w-4 h-4 shrink-0" />
               <span>Build Android APK</span>
@@ -221,21 +224,31 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                This Android device is not paired yet. Commands you send now are queued on the server and will execute automatically as soon as the FamilyGuard Companion APK pairs with code{' '}
+                This device is not paired yet. Commands you send now are queued on the server and will execute automatically as soon as the child device opens the link or pairs with code{' '}
                 <span className="font-mono font-bold text-white tabular-nums">
                   {child.pairingCode || 'pending'}
                 </span>
                 .
               </p>
             </div>
+            {onOpenConnectLink && (
+              <button
+                type="button"
+                onClick={onOpenConnectLink}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>Share Link &amp; QR</span>
+              </button>
+            )}
           </div>
         )}
       </section>
 
       {/* Main 2-Column Split: Controls (7) + Live Queue (5) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Left: Remote Command Console */}
-        <section className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
+        <section className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6">
           {/* Primary Access Controls */}
           <div className="space-y-3">
             <div>
@@ -438,7 +451,7 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
                   value={noticeText}
                   onChange={(e) => setNoticeText(e.target.value)}
                   placeholder={`Write a message for ${child.name}'s screen…`}
-                  className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
+                  className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2 text-base sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
                 />
               </div>
               <button
@@ -458,7 +471,7 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
         </section>
 
         {/* Right: Live Command Queue & Execution Log */}
-        <section className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <section className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-white">Command Queue</h2>
@@ -472,7 +485,7 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
             <button
               type="button"
               onClick={() => void onRefreshCommands(child.id)}
-              disabled={!serverOnline || isLoading}
+              disabled={isLoading}
               className="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />

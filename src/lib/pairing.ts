@@ -1,10 +1,14 @@
 import type { ChildProfile } from '../types';
 import { api } from './apiClient';
 
-export async function attachServerPairingCode(child: ChildProfile): Promise<Partial<ChildProfile>> {
+export async function attachServerPairingCode(
+  child: ChildProfile,
+  ownerId?: string
+): Promise<Partial<ChildProfile>> {
   const registration = await api.registerChild({
     childId: child.id,
     name: child.name,
+    ownerId,
     deviceName: child.deviceName,
     deviceModel: child.deviceModel,
     osVersion: child.osVersion,

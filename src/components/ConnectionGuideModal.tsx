@@ -11,11 +11,9 @@ import {
   Smartphone,
   KeyRound,
   Wifi,
-  Package,
 } from 'lucide-react';
 import { api, ApiClientError, describeApiError } from '../lib/apiClient';
 import { ANDROID_SECTIONS, COMPANION_MANIFEST_XML } from '../data/manifestSpec';
-import { AndroidApkBuilder } from './AndroidApkBuilder';
 
 interface ConnectionGuideModalProps {
   isOpen: boolean;
@@ -26,7 +24,7 @@ interface ConnectionGuideModalProps {
   expiresAt?: string;
 }
 
-type GuideTab = 'prd' | 'api' | 'android' | 'tester' | 'apk';
+type GuideTab = 'prd' | 'api' | 'android' | 'tester';
 type TestState = { status: 'idle' | 'validating' | 'success' | 'error'; message?: string };
 
 const METHOD_STYLES: Record<string, string> = {
@@ -110,88 +108,86 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-4xl w-full min-w-0 max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Modal Header */}
-        <div className="p-5 sm:p-6 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
+        <div className="px-4 py-4 sm:p-6 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-900/90 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400 shrink-0">
               <BookOpen className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="text-lg sm:text-xl font-bold text-white">
-                FamilyGuard System PRD & Companion Connection Guide
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-xl font-bold text-white truncate">
+                System PRD &amp; Connection Guide
               </h1>
-              <p className="text-xs text-slate-400">
-                Official specifications for connecting an Android companion app to this Web Dashboard
+              <p className="text-xs text-slate-400 truncate">
+                REST, WebSocket, and Android companion specs
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Close guide"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
           >
             ✕
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-2 px-6 border-b border-slate-800 bg-slate-950/50 text-xs font-semibold overflow-x-auto">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 px-3 sm:px-6 py-1.5 sm:py-0 border-b border-slate-800 bg-slate-950/50 text-xs font-semibold shrink-0">
           <button
             onClick={() => setActiveTab('prd')}
-            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-none sm:border-b-2 transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
               activeTab === 'prd'
-                ? 'border-teal-500 text-teal-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-teal-500/15 sm:bg-transparent border border-teal-500/30 sm:border-0 sm:border-b-2 sm:border-teal-500 text-teal-400'
+                : 'border border-transparent sm:border-0 sm:border-b-2 sm:border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <BookOpen className="w-4 h-4" /> 1. Complete PRD
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span>1. PRD</span>
           </button>
           <button
             onClick={() => setActiveTab('api')}
-            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-none sm:border-b-2 transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
               activeTab === 'api'
-                ? 'border-teal-500 text-teal-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-teal-500/15 sm:bg-transparent border border-teal-500/30 sm:border-0 sm:border-b-2 sm:border-teal-500 text-teal-400'
+                : 'border border-transparent sm:border-0 sm:border-b-2 sm:border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Server className="w-4 h-4" /> 2. REST & WebSocket API Specs
+            <Server className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">2. API</span>
+            <span className="hidden sm:inline">2. REST &amp; WS API</span>
           </button>
           <button
             onClick={() => setActiveTab('android')}
-            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-none sm:border-b-2 transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
               activeTab === 'android'
-                ? 'border-teal-500 text-teal-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-teal-500/15 sm:bg-transparent border border-teal-500/30 sm:border-0 sm:border-b-2 sm:border-teal-500 text-teal-400'
+                : 'border border-transparent sm:border-0 sm:border-b-2 sm:border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Code2 className="w-4 h-4" /> 3. Android Companion Architecture
+            <Code2 className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">3. Android</span>
+            <span className="hidden sm:inline">3. Android Architecture</span>
           </button>
           <button
             onClick={() => setActiveTab('tester')}
-            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-none sm:border-b-2 transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
               activeTab === 'tester'
-                ? 'border-teal-500 text-teal-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-teal-500/15 sm:bg-transparent border border-teal-500/30 sm:border-0 sm:border-b-2 sm:border-teal-500 text-teal-400'
+                : 'border border-transparent sm:border-0 sm:border-b-2 sm:border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Radio className="w-4 h-4" /> 4. Live Pairing Test
-          </button>
-          <button
-            onClick={() => setActiveTab('apk')}
-            className={`py-3 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-              activeTab === 'apk'
-                ? 'border-teal-500 text-teal-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Package className="w-4 h-4" /> 5. Build Android APK
+            <Radio className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">4. Test</span>
+            <span className="hidden sm:inline">4. Live Pairing Test</span>
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto space-y-6 text-slate-300 text-xs sm:text-sm">
+        <div className="flex-1 min-w-0 p-4 sm:p-6 overflow-y-auto overflow-x-hidden space-y-6 text-slate-300 text-xs sm:text-sm">
           {/* TAB 1: PRD */}
           {activeTab === 'prd' && (
             <div className="space-y-5">
@@ -257,7 +253,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                   ].map((permission) => (
                     <span
                       key={permission}
-                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300"
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300 break-all"
                     >
                       {permission}
                     </span>
@@ -301,7 +297,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     Registers (or re-registers an unpaired) child and issues a single-use 6-digit code. Idempotent
                     while unpaired; returns <code>409 already_paired</code> if a device token exists.
                   </p>
-                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 overflow-x-auto">
+                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 max-w-full overflow-x-auto">
 {`// Request
 {
   "childId": "${childId || 'child-1730000000000'}",
@@ -338,7 +334,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     Pushes the full policy snapshot; the server bumps <code>policyVersion</code> monotonically and
                     broadcasts <code>policy.updated</code> on the WebSocket.
                   </p>
-                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 overflow-x-auto">
+                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 max-w-full overflow-x-auto">
 {`{
   "dailyLimitMinutes": 150,
   "isInternetPaused": false,
@@ -379,7 +375,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     ten wrong attempts lock it. <code>dryRun: true</code> validates without consuming the code or
                     issuing a token — that is what the Live Pairing Test below uses.
                   </p>
-                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 overflow-x-auto">
+                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 max-w-full overflow-x-auto">
 {`// Request
 {
   "pairingCode": "${pairingCode || '482913'}",
@@ -421,7 +417,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     Presence + telemetry. Any heartbeat flips the dashboard ONLINE; silence for 120 s triggers a
                     server-side OFFLINE event.
                   </p>
-                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 overflow-x-auto">
+                  <pre className="bg-slate-900 p-3 rounded-lg text-[11px] font-mono text-slate-300 max-w-full overflow-x-auto">
 {`// Request
 {
   "batteryLevel": 82,
@@ -429,7 +425,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
   "screenTimeMinutes": 96,
   "perAppUsage": [ { "packageName": "com.roblox.client", "minutes": 24 } ],
   "foregroundPackage": "com.roblox.client",
-  "location": { "lat": 23.8103, "lng": 90.4125, "accuracyMeters": 12 },
+  "location": { "lat": 37.7749, "lng": -122.4194, "accuracyMeters": 12 },
   "policyVersionApplied": 3
 }
 
@@ -506,13 +502,13 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
 
               <div className="space-y-3">
                 {ANDROID_SECTIONS.map((section) => (
-                  <div key={section.number} className="bg-slate-800/40 p-4 rounded-xl border border-slate-700/50">
+                  <div key={section.number} className="bg-slate-800/40 p-4 rounded-xl border border-slate-700/50 min-w-0">
                     <h3 className="text-sm font-bold text-white mb-1">
                       {section.number}. {section.title}
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed mb-2 whitespace-pre-line">{section.intro}</p>
                     <pre
-                      className={`bg-slate-950 p-3 rounded-lg text-[11px] font-mono overflow-x-auto ${
+                      className={`bg-slate-950 p-3 rounded-lg text-[11px] font-mono max-w-full overflow-x-auto ${
                         section.accent === 'teal'
                           ? 'text-teal-300'
                           : section.accent === 'indigo'
@@ -525,15 +521,15 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                   </div>
                 ))}
 
-                <div className="bg-slate-800/40 p-4 rounded-xl border border-slate-700/50">
-                  <div className="flex items-center justify-between mb-2 gap-2">
+                <div className="bg-slate-800/40 p-4 rounded-xl border border-slate-700/50 min-w-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-2 gap-2">
                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      <Code2 className="w-4 h-4 text-teal-400" />
-                      4. AndroidManifest.xml (compliant permission set)
+                      <Code2 className="w-4 h-4 text-teal-400 shrink-0" />
+                      <span>4. AndroidManifest.xml (compliant permission set)</span>
                     </h3>
                     <button
                       onClick={() => copyToClipboard(COMPANION_MANIFEST_XML, 'manifest')}
-                      className="text-xs text-slate-400 hover:text-white flex items-center gap-1 flex-shrink-0"
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto transition-colors"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>{copiedText === 'manifest' ? 'Copied XML!' : 'Copy Manifest XML'}</span>
@@ -545,7 +541,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     for enforcement, notifications, network, and the <code>dataSync</code> foreground service.
                     SMS, call log and telephony permissions are intentionally absent.
                   </p>
-                  <pre className="bg-slate-950 p-3 rounded-lg text-[11px] font-mono text-emerald-300 overflow-auto max-h-80 border border-slate-800">
+                  <pre className="bg-slate-950 p-3 rounded-lg text-[11px] font-mono text-emerald-300 max-w-full overflow-auto max-h-80 border border-slate-800">
                     {COMPANION_MANIFEST_XML}
                   </pre>
                 </div>
@@ -583,7 +579,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                     )}
                   </div>
 
-                  <form onSubmit={handleTestPair} className="flex gap-2 w-full sm:w-auto">
+                  <form onSubmit={handleTestPair} className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -591,12 +587,12 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                       value={testCodeInput}
                       onChange={(e) => setTestCodeInput(e.target.value.replace(/\D/g, ''))}
                       placeholder="6-digit code"
-                      className="bg-slate-800 border border-slate-600 rounded-xl px-3 py-2 text-xs text-white font-mono tracking-widest w-32"
+                      className="bg-slate-800 border border-slate-600 rounded-xl px-3 py-2.5 text-base sm:text-xs text-white font-mono tracking-widest text-center sm:text-left w-full sm:w-36 min-h-[44px]"
                     />
                     <button
                       type="submit"
                       disabled={testState.status === 'validating'}
-                      className="px-4 py-2 bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-colors whitespace-nowrap"
+                      className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-colors whitespace-nowrap"
                     >
                       {testState.status === 'validating' ? 'Validating…' : 'Verify Handshake'}
                     </button>
@@ -630,7 +626,7 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
                 <div className="mt-4 flex items-start gap-2 text-[11px] text-slate-500">
                   <Smartphone className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                   <span>
-                    Repeat failures return <code>rate_limited</code> after 5 attempts per minute, and{' '}
+                    Repeat failures return <code>rate_limited</code> after 20 attempts per minute, and{' '}
                     <code>unknown_code</code> once the code is consumed or regenerated. Restart the backend with{' '}
                     <code>npm run dev</code> if you see <code>network_error</code>.
                   </span>
@@ -638,22 +634,13 @@ export const ConnectionGuideModal: React.FC<ConnectionGuideModalProps> = ({
               </div>
             </div>
           )}
-
-          {/* TAB 5: BUILD ANDROID APK */}
-          {activeTab === 'apk' && (
-            <AndroidApkBuilder
-              defaultPairingCode={pairingCode}
-              defaultChildName={childName}
-              compact
-            />
-          )}
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-800 bg-slate-950 flex justify-end">
+        <div className="p-4 pb-safe border-t border-slate-800 bg-slate-950 flex justify-end shrink-0">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-white text-xs font-semibold transition-colors"
+            className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-white text-xs font-semibold transition-colors"
           >
             Close Guide
           </button>

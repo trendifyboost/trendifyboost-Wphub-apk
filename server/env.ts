@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 export interface ServerConfig {
+  production: boolean;
   port: number;
   host: string;
   tokenSecret: string;
@@ -34,7 +35,11 @@ function int(value: string | undefined, fallback: number): number {
 
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const env = process.env;
-  const production = env.NODE_ENV === 'production';
+  const isDevApi = env.FAMILYGUARD_DEV_API === '1';
+  const isTest = env.NODE_ENV === 'test';
+  const production =
+    overrides.production ??
+    (!isDevApi && !isTest && (env.NODE_ENV === 'production' || Boolean(env.K_SERVICE)));
 
   const origins = (
     env.ALLOWED_ORIGINS ??
@@ -51,14 +56,18 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     ? path.join(os.tmpdir(), 'familyguard-state.json')
     : path.resolve(process.cwd(), 'server/data/state.json');
 
+  const devHost =
+    env.BIND_HOST || (env.HOST && !env.HOST.includes(':') ? env.HOST.trim() : '127.0.0.1');
+
   return {
-    port: int(env.API_PORT, production ? int(env.PORT, 8080) : 3001),
-    host: env.HOST || (production ? '0.0.0.0' : '127.0.0.1'),
+    production,
+    port: production ? int(env.PORT, int(env.API_PORT, 8080)) : int(env.API_PORT, 3001),
+    host: production ? env.BIND_HOST || '0.0.0.0' : devHost,
     tokenSecret,
-    tokenTtlSeconds: int(env.DEVICE_TOKEN_TTL_SECONDS, 86_400),
-    pairingTtlMinutes: int(env.PAIRING_CODE_TTL_MINUTES, 60),
+    tokenTtlSeconds: int(env.DEVICE_TOKEN_TTL_SECONDS, 31_536_000),
+    pairingTtlMinutes: int(env.PAIRING_CODE_TTL_MINUTES, 1440),
     offlineAfterSeconds: int(env.DEVICE_OFFLINE_AFTER_SECONDS, 120),
-    pairRateLimitPerMin: int(env.PAIR_RATE_LIMIT_PER_MIN, 5),
+    pairRateLimitPerMin: int(env.PAIR_RATE_LIMIT_PER_MIN, 20),
     syncIntervalSeconds: int(env.SYNC_INTERVAL_SECONDS, 300),
     allowedOrigins: origins,
     stateFile: env.STATE_FILE || defaultStateFile,

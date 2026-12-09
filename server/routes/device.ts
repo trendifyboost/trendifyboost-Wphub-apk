@@ -228,6 +228,31 @@ export function createDeviceRoutes({
     res.json({ ok: true, command });
   });
 
+  router.post('/sos', auth, (req, res) => {
+    const body = asObject(req.body);
+    const message = optionalString(body, 'message', { max: 200 }) ?? 'Emergency SOS triggered by child device';
+    const location = parseLocation(body.location);
+    const child = store.read().children[req.device!.childId];
+    const triggeredAt = new Date(now()).toISOString();
+
+    if (location) {
+      store.mutate(() => {
+        child.telemetry.location = location;
+        child.lastSeenAt = triggeredAt;
+      });
+      presence.markSeen(child.childId);
+    }
+
+    hub.broadcast({
+      type: 'device.sos',
+      childId: child.childId,
+      triggeredAt,
+      message,
+      location: location ?? child.telemetry.location,
+    });
+    res.json({ ok: true, triggeredAt });
+  });
+
   router.post('/unpair', auth, (req, res) => {
     const child = store.read().children[req.device!.childId];
     store.mutate(() => {

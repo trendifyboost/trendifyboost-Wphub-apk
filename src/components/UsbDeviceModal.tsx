@@ -47,6 +47,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
   const [shotTs, setShotTs] = useState(0);
   const [shotError, setShotError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
 
   const connected = !offline && status?.state === 'ok';
 
@@ -91,16 +92,16 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
   const canStop = Boolean(foreground) && !['android', 'com.android.systemui', 'com.miui.home'].includes(foreground || '');
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
+        <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900/90">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400 shrink-0">
               <Usb className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 flex-wrap">
                 USB Connected Phone
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
@@ -114,19 +115,19 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   {offline ? 'Bridge offline' : status ? STATE_LABEL[status.state] : 'Checking…'}
                 </span>
               </h2>
-              <p className="text-xs text-slate-400">Live link over USB (adb) — alongside cloud remote policies</p>
+              <p className="text-xs text-slate-400 truncate">Live link over USB (adb) — alongside cloud remote policies</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
             aria-label="Close"
           >
             ✕
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4 text-slate-300 text-xs sm:text-sm">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-slate-300 text-xs sm:text-sm">
           {offline && (
             <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 space-y-2">
               <div className="flex items-center gap-2 text-rose-300 font-bold">
@@ -306,7 +307,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   <button
                     onClick={() => run('lock')}
                     disabled={Boolean(busy)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold flex items-center gap-2"
+                    className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold flex items-center gap-2"
                   >
                     {busy === 'lock' ? <Loader2 className="w-4 h-4 animate-spin text-teal-400" /> : <Power className="w-4 h-4 text-teal-400" />}
                     Lock screen
@@ -314,7 +315,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   <button
                     onClick={() => run('home')}
                     disabled={Boolean(busy)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold flex items-center gap-2"
+                    className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold flex items-center gap-2"
                   >
                     {busy === 'home' ? <Loader2 className="w-4 h-4 animate-spin text-teal-400" /> : <Home className="w-4 h-4 text-teal-400" />}
                     Go home
@@ -322,13 +323,23 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   <button
                     onClick={() => {
                       if (!foreground) return;
-                      if (window.confirm(`Stop ${foreground} on the phone?`)) run('stop-app', foreground);
+                      if (!confirmStop) {
+                        setConfirmStop(true);
+                        window.setTimeout(() => setConfirmStop(false), 4000);
+                        return;
+                      }
+                      setConfirmStop(false);
+                      void run('stop-app', foreground);
                     }}
                     disabled={Boolean(busy) || !canStop}
-                    className="w-full px-3 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 disabled:opacity-50 text-rose-300 font-semibold flex items-center gap-2"
+                    className={`w-full min-h-[44px] px-3 py-2.5 rounded-xl border disabled:opacity-50 font-semibold flex items-center gap-2 transition-colors ${
+                      confirmStop
+                        ? 'bg-rose-500 text-slate-950 border-rose-400'
+                        : 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/30 text-rose-300'
+                    }`}
                   >
                     {busy === 'stop-app' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CircleStop className="w-4 h-4" />}
-                    Stop current app
+                    {confirmStop ? `Tap again to stop ${foreground}` : 'Stop current app'}
                   </button>
                   <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
                     Commands are sent straight to the phone over USB (adb) alongside cloud companion policies.
@@ -359,10 +370,10 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
           )}
         </div>
 
-        <div className="p-4 border-t border-slate-800 bg-slate-950 flex justify-end">
+        <div className="p-4 pb-safe border-t border-slate-800 bg-slate-950 flex justify-end">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors"
+            className="min-h-[44px] w-full sm:w-auto px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors"
           >
             Close
           </button>

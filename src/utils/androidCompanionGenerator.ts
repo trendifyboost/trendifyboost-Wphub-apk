@@ -228,6 +228,7 @@ dependencies {
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.FamilyGuardCompanion">
 
@@ -300,6 +301,7 @@ dependencies {
       content: `package ${safePkg}
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
@@ -370,6 +372,7 @@ fun CompanionHomeScreen() {
     val httpClient = remember { OkHttpClient() }
     val scope = rememberCoroutineScope()
 
+    var serverUrl by remember { mutableStateOf(repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)) }
     var pairingCode by remember { mutableStateOf(repo.getPairingCode() ?: BuildConfig.DEFAULT_PAIRING_CODE) }
     var isPaired by remember { mutableStateOf(repo.isPaired()) }
     var isPairing by remember { mutableStateOf(false) }
@@ -398,7 +401,7 @@ fun CompanionHomeScreen() {
     val vpnLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == ComponentActivity.RESULT_OK) {
+        if (result.resultCode == Activity.RESULT_OK) {
             context.startService(Intent(context, WebFilterVpnService::class.java))
             statusMessage = "Local Web Content Firewall enabled"
         }
@@ -438,6 +441,14 @@ fun CompanionHomeScreen() {
                 )
 
                 OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it.trim() },
+                    label = { Text("Dashboard Server URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
                     value = pairingCode,
                     onValueChange = { pairingCode = it.filter { ch -> ch.isDigit() }.take(6) },
                     label = { Text("6-Digit Parent Pairing Code") },
@@ -449,11 +460,17 @@ fun CompanionHomeScreen() {
                     Button(
                         enabled = !isPairing,
                         onClick = {
+                            val normalizedBase = serverUrl.trim().trimEnd('/')
+                            if (!normalizedBase.startsWith("https://") && !normalizedBase.startsWith("http://")) {
+                                statusMessage = "Server URL must start with https:// or http://"
+                                return@Button
+                            }
                             val code = pairingCode.trim()
                             if (code.length != 6) {
                                 statusMessage = "Enter the 6-digit numeric code shown on the parent dashboard."
                                 return@Button
                             }
+                            repo.saveBaseUrl(normalizedBase)
                             scope.launch {
                                 isPairing = true
                                 statusMessage = "Exchanging pairing code for signed device token..."
@@ -467,12 +484,17 @@ fun CompanionHomeScreen() {
                                             put("appVersion", BuildConfig.VERSION_NAME)
                                         }
                                         val req = Request.Builder()
-                                            .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/pair")
+                                            .url("\$normalizedBase/api/device/pair")
                                             .post(body.toString().toRequestBody("application/json".toMediaType()))
                                             .build()
                                         httpClient.newCall(req).execute().use { res ->
                                             val text = res.body?.string().orEmpty()
-                                            if (!res.isSuccessful) error("HTTP \${res.code}: \$text")
+                                            if (!res.isSuccessful) {
+                                                val errMsg = runCatching {
+                                                    JSONObject(text).optJSONObject("error")?.optString("message")
+                                                }.getOrNull()
+                                                error(errMsg?.takeIf { it.isNotBlank() } ?: "HTTP \${res.code}: \$text")
+                                            }
                                             JSONObject(text).getString("deviceToken")
                                         }
                                     }
@@ -561,7 +583,9 @@ fun CompanionHomeScreen() {
 
             Button(
                 onClick = {
-                    statusMessage = "Emergency SOS dispatched to Parent Dashboard!"
+                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:911"))
+                    context.startActivity(dialIntent)
+                    statusMessage = "Emergency dialer opened"
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48), contentColor = Color.White),
                 modifier = Modifier.weight(1f)
@@ -629,7 +653,11 @@ private fun LockScreenContent(reason: String, onClosePreview: () -> Unit) {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = if (reason == "BEDTIME_ACTIVE") "Bedtime Mode Active" else "Daily Limit Reached",
+            text = when (reason) {
+                "REMOTE_LOCK" -> "Device Locked by Parent"
+                "BEDTIME_ACTIVE" -> "Bedtime Mode Active"
+                else -> "Daily Limit Reached"
+            },
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White,
@@ -721,6 +749,13 @@ data class EnforcedPolicy(
 
 class PolicyRepository(context: Context) {
     private val prefs = context.getSharedPreferences("familyguard_policy_store", Context.MODE_PRIVATE)
+
+    fun saveBaseUrl(url: String) {
+        prefs.edit().putString("dashboard_base_url", url.trim().trimEnd('/')).apply()
+    }
+
+    fun getBaseUrl(defaultUrl: String): String =
+        (prefs.getString("dashboard_base_url", null)?.takeIf { it.isNotBlank() } ?: defaultUrl).trimEnd('/')
 
     fun savePairing(code: String, deviceToken: String) {
         prefs.edit()
@@ -857,11 +892,12 @@ class PolicySyncWorker(
     override suspend fun doWork(): Result {
         val repo = PolicyRepository(applicationContext)
         val token = repo.getDeviceToken() ?: return Result.success()
+        val baseUrl = repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)
 
         return try {
             // 1. Pull latest policy from parent server
             val policyReq = Request.Builder()
-                .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/policy")
+                .url("\$baseUrl/api/device/policy")
                 .header("Authorization", "Bearer \$token")
                 .get()
                 .build()
@@ -888,7 +924,7 @@ class PolicySyncWorker(
             }
 
             // 2. Pull and execute queued remote control commands
-            pollAndExecuteCommands(token, repo)
+            pollAndExecuteCommands(baseUrl, token, repo)
 
             // 3. Push real usage + battery heartbeat
             val batteryManager = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
@@ -903,21 +939,21 @@ class PolicySyncWorker(
             }
 
             val hbReq = Request.Builder()
-                .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/heartbeat")
+                .url("\$baseUrl/api/device/heartbeat")
                 .header("Authorization", "Bearer \$token")
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            client.newCall(hbReq).execute().close()
+            client.newCall(hbReq).execute().use { }
             Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
     }
 
-    private fun pollAndExecuteCommands(token: String, repo: PolicyRepository) {
+    private fun pollAndExecuteCommands(baseUrl: String, token: String, repo: PolicyRepository) {
         val cmdReq = Request.Builder()
-            .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/commands")
+            .url("\$baseUrl/api/device/commands")
             .header("Authorization", "Bearer \$token")
             .get()
             .build()
@@ -935,7 +971,7 @@ class PolicySyncWorker(
                 if (id.isBlank() || action.isBlank()) continue
 
                 val (status, message) = executeRemoteAction(action, payload, repo)
-                acknowledgeCommand(token, id, status, message)
+                acknowledgeCommand(baseUrl, token, id, status, message)
             }
         }
     }
@@ -1010,17 +1046,17 @@ class PolicySyncWorker(
         nm.notify((System.currentTimeMillis() % 100_000).toInt(), notification)
     }
 
-    private fun acknowledgeCommand(token: String, commandId: String, status: String, resultMessage: String) {
+    private fun acknowledgeCommand(baseUrl: String, token: String, commandId: String, status: String, resultMessage: String) {
         val body = JSONObject().apply {
             put("status", status)
             put("resultMessage", resultMessage)
         }
         val req = Request.Builder()
-            .url("\${BuildConfig.DASHBOARD_BASE_URL}/api/device/commands/\$commandId/ack")
+            .url("\$baseUrl/api/device/commands/\$commandId/ack")
             .header("Authorization", "Bearer \$token")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        runCatching { client.newCall(req).execute().close() }
+        runCatching { client.newCall(req).execute().use { } }
     }
 
     private fun queryTodayScreenTimeMinutes(): Int {
@@ -1145,6 +1181,60 @@ class BootCompletedReceiver : BroadcastReceiver() {
 `,
     },
     {
+      path: 'app/src/main/res/xml/network_security_config.xml',
+      category: 'Manifest & XML',
+      language: 'xml',
+      description: 'Network security config enforcing HTTPS in release while allowing local LAN development hosts in debug builds',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>
+`,
+    },
+    {
+      path: 'gradle/wrapper/gradle-wrapper.properties',
+      category: 'Gradle',
+      language: 'properties',
+      description: 'Gradle 8.7 distribution specification for Android Studio and CLI builds',
+      content: `distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+`,
+    },
+    {
+      path: 'build-apk.sh',
+      category: 'CI / Build',
+      language: 'properties',
+      description: 'One-command local script to compile the installable debug APK',
+      content: `#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v gradle >/dev/null 2>&1; then
+  echo "Gradle not found in PATH. Install Gradle 8.7+ or open this folder in Android Studio."
+  exit 1
+fi
+
+echo "Building ${safeAppName} Debug APK..."
+gradle assembleDebug --stacktrace
+echo "APK built successfully: app/build/outputs/apk/debug/app-debug.apk"
+`,
+    },
+    {
       path: '.github/workflows/build-apk.yml',
       category: 'CI / Build',
       language: 'yaml',
@@ -1168,6 +1258,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Accept Android SDK Licenses
+        run: yes | "\${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4

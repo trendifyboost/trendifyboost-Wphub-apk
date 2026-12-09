@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Validation Blueprints
+    function isValidParentAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParentPrivateProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.authProvider is string
+        && data.authProvider.size() >= 1
+        && data.authProvider.size() <= 32
+        && data.authProvider in ['google', 'password']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChildDeviceProfile(data, userId, childId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'age', 'grade', 'avatar',
+          'deviceName', 'deviceModel', 'osVersion',
+          'dailyLimitMinutes', 'isInternetPaused', 'isBedtimeActive',
+          'isPaired', 'pairingCode', 'pairingCodeExpiresAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'age', 'grade', 'avatar',
+          'deviceName', 'deviceModel', 'osVersion',
+          'dailyLimitMinutes', 'isInternetPaused', 'isBedtimeActive',
+          'isPaired', 'pairingCode', 'pairingCodeExpiresAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == childId
+        && isValidShortId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.age is number && data.age >= 1 && data.age <= 25
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 40
+        && data.avatar is string && data.avatar.size() <= 512
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80
+        && data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 80
+        && data.dailyLimitMinutes is number && data.dailyLimitMinutes >= 0 && data.dailyLimitMinutes <= 1440
+        && data.isInternetPaused is bool
+        && data.isBedtimeActive is bool
+        && data.isPaired is bool
+        && data.pairingCode is string && data.pairingCode.size() <= 16
+        && data.pairingCodeExpiresAt is string && data.pairingCodeExpiresAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSafeZone(data, userId, zoneId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'address', 'lat', 'lng',
+          'radiusMeters', 'color', 'alertOnEntry', 'alertOnExit',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'address', 'lat', 'lng',
+          'radiusMeters', 'color', 'alertOnEntry', 'alertOnExit',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == zoneId
+        && isValidShortId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.address is string && data.address.size() <= 200
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.radiusMeters is number && data.radiusMeters >= 10 && data.radiusMeters <= 50000
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 24
+        && data.alertOnEntry is bool
+        && data.alertOnExit is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Parent Account Root (Master Gate)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidParentAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidParentAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      // Collection 2: PII-Isolated Parent Private Profile
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'profile';
+        allow list: if false;
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && docId == 'profile'
+          && isValidParentPrivateProfile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentExists(userId);
+        allow update: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && docId == 'profile'
+          && isValidParentPrivateProfile(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'authProvider', 'updatedAt'])
+          && parentExists(userId);
+        allow delete: if false;
+      }
+
+      // Collection 3: Parent-Owned Child Device Profiles
+      match /children/{childId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(childId)
+          && parentExists(userId);
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentExists(userId);
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(childId)
+          && isValidChildDeviceProfile(incoming(), userId, childId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentExists(userId);
+        allow update: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(childId)
+          && isValidChildDeviceProfile(incoming(), userId, childId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentExists(userId)
+          && (
+            // Action: Update Policy Controls
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dailyLimitMinutes', 'isInternetPaused', 'isBedtimeActive', 'updatedAt'
+            ]) ||
+            // Action: Update Pairing & Device Info
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'deviceName', 'deviceModel', 'osVersion', 'isPaired',
+              'pairingCode', 'pairingCodeExpiresAt', 'updatedAt'
+            ]) ||
+            // Action: Full Profile Sync by Owner
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'age', 'grade', 'avatar', 'deviceName', 'deviceModel',
+              'osVersion', 'dailyLimitMinutes', 'isInternetPaused', 'isBedtimeActive',
+              'isPaired', 'pairingCode', 'pairingCodeExpiresAt', 'updatedAt'
+            ])
+          );
+        allow delete: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(childId)
+          && existing().ownerId == request.auth.uid
+          && parentExists(userId);
+      }
+
+      // Collection 4: Parent-Owned Safe Zones
+      match /safeZones/{zoneId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(zoneId)
+          && parentExists(userId);
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentExists(userId);
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(zoneId)
+          && isValidSafeZone(incoming(), userId, zoneId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentExists(userId);
+        allow update: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(zoneId)
+          && isValidSafeZone(incoming(), userId, zoneId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'address', 'lat', 'lng', 'radiusMeters',
+            'color', 'alertOnEntry', 'alertOnExit', 'updatedAt'
+          ]);
+        allow delete: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidShortId(zoneId)
+          && existing().ownerId == request.auth.uid
+          && parentExists(userId);
+      }
+    }
+  }
+}

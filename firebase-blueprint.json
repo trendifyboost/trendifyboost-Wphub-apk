@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "ParentAccount": {
+      "title": "ParentAccount",
+      "description": "Non-PII parent account root document acting as the Master Gate for parent-owned subcollections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "ParentPrivateProfile": {
+      "title": "ParentPrivateProfile",
+      "description": "PII-isolated parent private profile containing email and authentication provider metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "password"],
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "authProvider", "createdAt", "updatedAt"]
+    },
+    "ChildDeviceProfile": {
+      "title": "ChildDeviceProfile",
+      "description": "Parent-owned child profile and permanent remote access policy metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "age": {
+          "type": "number"
+        },
+        "grade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "deviceModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "osVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dailyLimitMinutes": {
+          "type": "number"
+        },
+        "isInternetPaused": {
+          "type": "boolean"
+        },
+        "isBedtimeActive": {
+          "type": "boolean"
+        },
+        "isPaired": {
+          "type": "boolean"
+        },
+        "pairingCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "pairingCodeExpiresAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "age",
+        "grade",
+        "avatar",
+        "deviceName",
+        "deviceModel",
+        "osVersion",
+        "dailyLimitMinutes",
+        "isInternetPaused",
+        "isBedtimeActive",
+        "isPaired",
+        "pairingCode",
+        "pairingCodeExpiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SafeZoneDoc": {
+      "title": "SafeZoneDoc",
+      "description": "Parent-configured geofenced Safe Zone persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "radiusMeters": {
+          "type": "number"
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "alertOnEntry": {
+          "type": "boolean"
+        },
+        "alertOnExit": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "address",
+        "lat",
+        "lng",
+        "radiusMeters",
+        "color",
+        "alertOnEntry",
+        "alertOnExit",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ParentAccount" },
+      "description": "Parent root document used as Master Gate for all child devices and safe zones."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/ParentPrivateProfile" },
+      "description": "Isolated PII document storing verified email and auth provider strictly for the account owner."
+    },
+    "/users/{userId}/children/{childId}": {
+      "schema": { "$ref": "#/entities/ChildDeviceProfile" },
+      "description": "Child profiles and permanent device sync settings owned by a verified parent."
+    },
+    "/users/{userId}/safeZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/SafeZoneDoc" },
+      "description": "Geofence Safe Zones configured by the parent."
+    }
+  }
+}

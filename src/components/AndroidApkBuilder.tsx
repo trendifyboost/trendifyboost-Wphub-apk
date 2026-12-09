@@ -79,7 +79,11 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
       const root = zip.folder(rootFolderName);
       if (root) {
         files.forEach((f) => {
-          root.file(f.path, f.content);
+          root.file(
+            f.path,
+            f.content,
+            f.path.endsWith('.sh') ? { unixPermissions: '755' } : undefined
+          );
         });
       }
       const blob = await zip.generateAsync({ type: 'blob' });
@@ -108,14 +112,14 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
   return (
     <div
       className={`${
-        compact ? 'space-y-4' : 'bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5'
+        compact ? 'space-y-4' : 'bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5'
       }`}
     >
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
               <Package className="w-5 h-5" />
             </div>
             <div>
@@ -125,8 +129,8 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
                   {files.length} Ready-to-Build Files
                 </span>
               </h3>
-              <p className="text-xs text-slate-400">
-                Generates a complete Kotlin + Jetpack Compose + FCM + WorkManager Android Studio project & GitHub Actions APK pipeline.
+              <p className="text-xs text-slate-400 mt-0.5">
+                Generates a complete Kotlin + Jetpack Compose + WorkManager Android Studio project &amp; GitHub Actions APK pipeline.
               </p>
             </div>
           </div>
@@ -135,7 +139,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
         <button
           onClick={handleDownloadZip}
           disabled={isDownloading}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-60 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-teal-500/20 transition-all whitespace-nowrap"
+          className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-60 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-teal-500/20 transition-all whitespace-nowrap shrink-0"
         >
           {downloadDone ? (
             <>
@@ -167,14 +171,14 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
       </div>
 
       {/* Build Configuration Inputs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-950/70 p-4 rounded-xl border border-slate-800">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-950/70 p-3.5 sm:p-4 rounded-xl border border-slate-800">
         <label className="space-y-1">
           <span className="text-[11px] font-semibold text-slate-400 block">Companion App Name</span>
           <input
             type="text"
             value={config.appName}
             onChange={(e) => setConfig((prev) => ({ ...prev, appName: e.target.value }))}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-teal-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-teal-500"
           />
         </label>
 
@@ -184,7 +188,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
             type="text"
             value={config.packageName}
             onChange={(e) => setConfig((prev) => ({ ...prev, packageName: e.target.value }))}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono focus:outline-none focus:border-teal-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-teal-300 font-mono focus:outline-none focus:border-teal-500"
           />
         </label>
 
@@ -199,7 +203,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
             onChange={(e) =>
               setConfig((prev) => ({ ...prev, pairingCode: e.target.value.replace(/\D/g, '') }))
             }
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-emerald-300 font-mono tracking-widest focus:outline-none focus:border-teal-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-emerald-300 font-mono tracking-widest focus:outline-none focus:border-teal-500"
           />
         </label>
 
@@ -209,7 +213,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
             type="text"
             value={config.dashboardUrl}
             onChange={(e) => setConfig((prev) => ({ ...prev, dashboardUrl: e.target.value }))}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-teal-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-slate-200 font-mono focus:outline-none focus:border-teal-500"
           />
         </label>
       </div>
@@ -249,8 +253,33 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
 
       {/* Interactive File Explorer & Code Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* File Tree */}
-        <div className="lg:col-span-4 bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-3 max-h-[420px] overflow-y-auto">
+        {/* Mobile Compact File Selector (< lg) */}
+        <div className="lg:hidden space-y-1.5">
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+            <FolderTree className="w-4 h-4 text-teal-400" />
+            <span>Inspect Generated File ({files.length})</span>
+          </label>
+          <select
+            value={selectedFile.path}
+            onChange={(e) => setSelectedPath(e.target.value)}
+            className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-xs font-mono text-teal-300 focus:outline-none focus:border-teal-500"
+          >
+            {categories.map((cat) => (
+              <optgroup key={cat} label={cat}>
+                {files
+                  .filter((f) => f.category === cat)
+                  .map((file) => (
+                    <option key={file.path} value={file.path}>
+                      {file.path.split('/').pop()} — {file.path}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+
+        {/* Desktop File Tree (>= lg) */}
+        <div className="hidden lg:block lg:col-span-4 bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-3 max-h-[420px] overflow-y-auto">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-300 pb-2 border-b border-slate-800">
             <FolderTree className="w-4 h-4 text-teal-400" />
             <span>Project Source Tree</span>
@@ -289,7 +318,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
         </div>
 
         {/* Code Viewer */}
-        <div className="lg:col-span-8 bg-slate-950 border border-slate-800 rounded-xl flex flex-col overflow-hidden max-h-[420px]">
+        <div className="lg:col-span-8 bg-slate-950 border border-slate-800 rounded-xl flex flex-col overflow-hidden max-h-[380px] sm:max-h-[420px]">
           <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900/60">
             <div className="min-w-0">
               <div className="font-mono text-xs font-semibold text-white truncate">
