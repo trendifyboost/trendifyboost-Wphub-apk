@@ -19,6 +19,7 @@ import {
   SearchCheck,
 } from 'lucide-react';
 import type { ChildProfile } from '../types';
+import { isValidHttpUrl } from './AndroidApkBuilder';
 
 interface ChildConnectLinkModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ interface ChildConnectLinkModalProps {
   isPaired: boolean;
   publicUrl: string;
   guardianEmail?: string;
+  hostedApkUrl?: string;
   onRegenerateCode: (childId: string) => Promise<string>;
   onUnpairDevice: (childId: string) => Promise<void>;
   onCheckBindingStatus?: (childId: string) => Promise<boolean>;
@@ -47,6 +49,7 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
   isPaired,
   publicUrl,
   guardianEmail,
+  hostedApkUrl = '',
   onRegenerateCode,
   onUnpairDevice,
   onCheckBindingStatus,
@@ -55,7 +58,9 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrError, setQrError] = useState<string | null>(null);
+  const [qrMode, setQrMode] = useState<'invite' | 'apk'>('invite');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedDeepLink, setCopiedDeepLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<'regen' | 'unpair' | 'check' | null>(null);
@@ -65,6 +70,7 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
   } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  const hasHostedApk = isValidHttpUrl(hostedApkUrl);
   const pairingCode = child?.pairingCode || '';
   const cleanOrigin = publicUrl.replace(/\/$/, '');
   const inviteUrl =
@@ -73,13 +79,28 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
           guardianEmail ? `&guardian=${encodeURIComponent(guardianEmail)}` : ''
         }`
       : '';
+  const deepLinkUrl =
+    child && pairingCode
+      ? `familyguard://connect?code=${encodeURIComponent(pairingCode)}&child=${encodeURIComponent(child.id)}${
+          guardianEmail ? `&guardian=${encodeURIComponent(guardianEmail)}` : ''
+        }`
+      : '';
+
+  const activeQrTarget = qrMode === 'apk' && hasHostedApk ? hostedApkUrl.trim() : inviteUrl;
 
   useEffect(() => {
     if (!isOpen) {
       setBindingCheckMsg(null);
       setShareStatus(null);
+      setQrMode('invite');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!hasHostedApk && qrMode === 'apk') {
+      setQrMode('invite');
+    }
+  }, [hasHostedApk, qrMode]);
 
   useEffect(() => {
     if (!isOpen || !child?.pairingCodeExpiresAt) return;
@@ -88,13 +109,13 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
   }, [isOpen, child?.pairingCodeExpiresAt]);
 
   useEffect(() => {
-    if (!isOpen || !inviteUrl || isPaired) {
+    if (!isOpen || !activeQrTarget || isPaired) {
       setQrDataUrl('');
       return;
     }
     let cancelled = false;
     setQrError(null);
-    QRCode.toDataURL(inviteUrl, {
+    QRCode.toDataURL(activeQrTarget, {
       width: 280,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -112,7 +133,7 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, inviteUrl, isPaired]);
+  }, [isOpen, activeQrTarget, isPaired]);
 
   if (!isOpen || !child) return null;
 
@@ -131,13 +152,25 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
   };
 
   const handleCopyLink = async () => {
-    if (!inviteUrl) return;
+    const value = qrMode === 'apk' && hasHostedApk ? hostedApkUrl.trim() : inviteUrl;
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      await navigator.clipboard.writeText(value);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       setShareStatus('Copy manually from the URL field.');
+    }
+  };
+
+  const handleCopyDeepLink = async () => {
+    if (!deepLinkUrl) return;
+    try {
+      await navigator.clipboard.writeText(deepLinkUrl);
+      setCopiedDeepLink(true);
+      setTimeout(() => setCopiedDeepLink(false), 2000);
+    } catch {
+      setShareStatus('Copy failed — enter the 6-digit code in the app instead.');
     }
   };
 
@@ -153,15 +186,22 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
   };
 
   const handleShare = async () => {
-    if (!inviteUrl) return;
+    const shareTarget = qrMode === 'apk' && hasHostedApk ? hostedApkUrl.trim() : inviteUrl;
+    if (!shareTarget) return;
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Bind ${child.name}'s Device — FamilyGuard`,
-          text: `Open this link on ${child.name}'s device and enter binding code ${formatSpacedCode(pairingCode)} to connect with FamilyGuard.`,
-          url: inviteUrl,
+          title:
+            qrMode === 'apk'
+              ? `Install FamilyGuard Companion APK for ${child.name}`
+              : `Bind ${child.name}'s Device — FamilyGuard`,
+          text:
+            qrMode === 'apk'
+              ? `Download and install FamilyGuard Companion APK on ${child.name}'s Android phone, then enter binding code ${formatSpacedCode(pairingCode)}.`
+              : `Open this link on ${child.name}'s device and enter binding code ${formatSpacedCode(pairingCode)} to connect with FamilyGuard.`,
+          url: shareTarget,
         });
-        setShareStatus('Invite shared!');
+        setShareStatus(qrMode === 'apk' ? 'APK link shared!' : 'Invite shared!');
         setTimeout(() => setShareStatus(null), 2500);
         return;
       } catch {
@@ -177,7 +217,8 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
     if (!qrDataUrl) return;
     const link = document.createElement('a');
     link.href = qrDataUrl;
-    link.download = `familyguard-${child.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-qr.png`;
+    const suffix = qrMode === 'apk' ? 'apk-qr' : 'qr';
+    link.download = `familyguard-${child.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${suffix}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -339,11 +380,50 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
 
                     {pairingCode && !isExpired ? (
                       <div className="flex flex-col items-center gap-3 pt-1">
+                        {hasHostedApk && (
+                          <div
+                            role="tablist"
+                            aria-label="QR Code Target"
+                            className="w-full grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={qrMode === 'invite'}
+                              onClick={() => setQrMode('invite')}
+                              className={`min-h-[34px] px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                qrMode === 'invite'
+                                  ? 'bg-emerald-500 text-slate-950 font-bold'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Invite &amp; Deep-Link QR
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={qrMode === 'apk'}
+                              onClick={() => setQrMode('apk')}
+                              className={`min-h-[34px] px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                qrMode === 'apk'
+                                  ? 'bg-teal-400 text-slate-950 font-bold'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Android APK QR
+                            </button>
+                          </div>
+                        )}
+
                         <div className="bg-white p-2.5 rounded-2xl shadow-xl">
                           {qrDataUrl ? (
                             <img
                               src={qrDataUrl}
-                              alt={`QR code to bind ${child.name}'s device`}
+                              alt={
+                                qrMode === 'apk'
+                                  ? `QR code to download FamilyGuard Companion APK for ${child.name}`
+                                  : `QR code to bind ${child.name}'s device`
+                              }
                               className="w-40 h-40 sm:w-44 sm:h-44 block"
                             />
                           ) : (
@@ -359,9 +439,9 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
                             <input
                               type="text"
                               readOnly
-                              value={inviteUrl}
+                              value={qrMode === 'apk' && hasHostedApk ? hostedApkUrl.trim() : inviteUrl}
                               onFocus={(e) => e.currentTarget.select()}
-                              aria-label="Unique child setup URL"
+                              aria-label={qrMode === 'apk' ? 'Direct Android APK download URL' : 'Unique child setup URL'}
                               className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-teal-300 focus:outline-none"
                             />
                           </div>
@@ -370,34 +450,61 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
                             <button
                               type="button"
                               onClick={handleCopyLink}
-                              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               {copiedLink ? (
                                 <Check className="w-3.5 h-3.5 text-emerald-400" />
                               ) : (
                                 <Copy className="w-3.5 h-3.5 text-teal-400" />
                               )}
-                              <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                              <span>{copiedLink ? 'Copied' : qrMode === 'apk' ? 'Copy APK URL' : 'Copy Link'}</span>
+                            </button>
+                            {qrMode === 'apk' && hasHostedApk ? (
+                              <a
+                                href={hostedApkUrl.trim()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[42px] px-3 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Download APK</span>
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={handleShare}
+                                className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                              >
+                                <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Share</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={handleDownloadQr}
+                              disabled={!qrDataUrl}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 border border-slate-800 transition-colors whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5 text-teal-400" />
+                              <span>Save QR</span>
                             </button>
                             <button
                               type="button"
-                              onClick={handleShare}
-                              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                              onClick={handleCopyDeepLink}
+                              disabled={!deepLinkUrl}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 border border-slate-800 transition-colors whitespace-nowrap"
                             >
-                              <Share2 className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>Share</span>
+                              {copiedDeepLink ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                              )}
+                              <span>{copiedDeepLink ? 'Copied' : 'App Deep-Link'}</span>
                             </button>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={handleDownloadQr}
-                            disabled={!qrDataUrl}
-                            className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 border border-slate-800 transition-colors"
-                          >
-                            <Download className="w-3.5 h-3.5 text-teal-400" />
-                            <span>Save QR as PNG</span>
-                          </button>
                         </div>
                       </div>
                     ) : (
@@ -568,10 +675,10 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
                   <button
                     type="button"
                     onClick={onOpenBuildApk}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-teal-300 hover:text-teal-200 border border-teal-500/30 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-teal-300 hover:text-teal-200 border border-teal-500/30 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <Package className="w-4 h-4 shrink-0" />
-                    <span>Need 24/7 Sync? Build Android APK</span>
+                    <span>{hasHostedApk ? 'Configure Cloud APK URL' : 'Build Android APK'}</span>
                   </button>
                 )}
               </div>
@@ -582,10 +689,10 @@ export const ChildConnectLinkModal: React.FC<ChildConnectLinkModalProps> = ({
           <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5 text-[11px] text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              The browser link connects while the tab is open. For continuous background sync on Android
-              after closing the browser, export and manually install the visible{' '}
-              <span className="text-slate-200 font-medium">FamilyGuard Companion APK</span> (requires
-              standard Android installation approval and shows a persistent notification).
+              The browser link connects while the tab is open. For persistent Android device protection
+              after closing the browser, build and install the visible{' '}
+              <span className="text-slate-200 font-medium">FamilyGuard Companion APK</span> via GitHub
+              Actions (requires standard Android installation approval and visible guardian consent).
             </p>
           </div>
         </div>

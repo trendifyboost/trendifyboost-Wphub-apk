@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChildProfile, AppLimit, ActivityAlert, TimeRequest, SafeZone } from '../types';
 import {
   PauseCircle,
@@ -137,15 +138,37 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 referrerPolicy="no-referrer"
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-slate-700 shadow-md"
               />
-              <span
-                className={`absolute -bottom-1 -right-1 px-2 py-0.5 text-[10px] font-bold rounded-full border border-slate-900 ${
+              <motion.span
+                layout
+                transition={{ duration: 0.25, ease: 'easeOut' }}
+                className={`absolute -bottom-1 -right-1 px-2 py-0.5 text-[10px] font-bold rounded-full border border-slate-900 inline-flex items-center gap-1.5 transition-colors duration-300 ${
                   child.isOnline
-                    ? 'bg-emerald-500 text-slate-950'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/40'
                     : 'bg-slate-600 text-slate-200'
                 }`}
               >
-                {child.isOnline ? 'ONLINE' : 'OFFLINE'}
-              </span>
+                <span className="relative flex h-1.5 w-1.5">
+                  {child.isOnline && (
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950/60 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-1.5 w-1.5 transition-colors duration-300 ${
+                      child.isOnline ? 'bg-slate-950' : 'bg-slate-300'
+                    }`}
+                  />
+                </span>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={child.isOnline ? 'online' : 'offline'}
+                    initial={{ opacity: 0, y: 2 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -2 }}
+                    transition={{ duration: 0.18 }}
+                  >
+                    {child.isOnline ? 'ONLINE' : 'OFFLINE'}
+                  </motion.span>
+                </AnimatePresence>
+              </motion.span>
             </div>
 
             <div className="space-y-1">
@@ -172,17 +195,74 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <Smartphone className="w-3.5 h-3.5 text-slate-400" />
                   <span className="text-slate-200">{child.deviceModel}</span>
                 </span>
-                <span className="flex items-center gap-1 font-mono tabular-nums">
-                  {child.isCharging ? (
-                    <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Battery className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                  <span>{child.batteryLevel > 0 ? `${child.batteryLevel}%` : '—'}</span>
-                </span>
-                <span className="flex items-center gap-1">
-                  <Wifi className={`w-3.5 h-3.5 ${child.isOnline ? 'text-emerald-400' : 'text-slate-500'}`} />
-                  <span>{child.isOnline ? 'Connected' : 'Offline'}</span>
+                <motion.span
+                  layout
+                  transition={{ duration: 0.25 }}
+                  className={`flex items-center gap-1.5 font-mono tabular-nums transition-colors duration-300 ${
+                    child.isCharging
+                      ? 'text-emerald-400'
+                      : child.batteryLevel > 0 && child.batteryLevel <= 20
+                      ? 'text-rose-400'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-flex items-center ${
+                      child.isCharging || (child.batteryLevel > 0 && child.batteryLevel <= 20)
+                        ? 'animate-pulse'
+                        : ''
+                    }`}
+                  >
+                    {child.isCharging ? (
+                      <BatteryCharging className="w-3.5 h-3.5 text-emerald-400 transition-colors duration-300" />
+                    ) : (
+                      <Battery
+                        className={`w-3.5 h-3.5 transition-colors duration-300 ${
+                          child.batteryLevel > 0 && child.batteryLevel <= 20
+                            ? 'text-rose-400'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                    )}
+                  </span>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={child.batteryLevel > 0 ? child.batteryLevel : 'none'}
+                      initial={{ opacity: 0, y: 2 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -2 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      {child.batteryLevel > 0 ? `${child.batteryLevel}%` : '—'}
+                    </motion.span>
+                  </AnimatePresence>
+                </motion.span>
+                <span className="flex items-center gap-1.5 transition-colors duration-300">
+                  <span className="relative flex items-center justify-center">
+                    <Wifi
+                      className={`w-3.5 h-3.5 transition-colors duration-300 ${
+                        child.isOnline ? 'text-emerald-400' : 'text-slate-500'
+                      }`}
+                    />
+                    {child.isOnline && (
+                      <span className="absolute -top-0.5 -right-0.5 flex h-1.5 w-1.5">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
+                      </span>
+                    )}
+                  </span>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={child.isOnline ? 'connected' : 'offline'}
+                      initial={{ opacity: 0, y: 2 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -2 }}
+                      transition={{ duration: 0.2 }}
+                      className={child.isOnline ? 'text-emerald-300 font-medium' : 'text-slate-400'}
+                    >
+                      {child.isOnline ? 'Connected' : 'Offline'}
+                    </motion.span>
+                  </AnimatePresence>
                 </span>
                 <span className="flex items-center gap-1 text-slate-400">
                   <MapPin className="w-3.5 h-3.5 text-rose-400" />

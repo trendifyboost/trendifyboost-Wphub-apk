@@ -1,15 +1,9 @@
 import React, { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import {
-  ShieldCheck,
   Mail,
   Lock,
   User,
-  Globe,
-  Copy,
-  Check,
-  Smartphone,
-  QrCode,
   ArrowRight,
   AlertCircle,
 } from 'lucide-react';
@@ -28,15 +22,11 @@ export interface AuthenticatedParent {
 }
 
 interface ParentLoginScreenProps {
-  publicUrl: string;
   onAuthenticated: (parent: AuthenticatedParent) => void;
-  onEnterChildCode: (code: string) => void;
 }
 
 export const ParentLoginScreen: React.FC<ParentLoginScreenProps> = ({
-  publicUrl,
   onAuthenticated,
-  onEnterChildCode,
 }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [username, setUsername] = useState('');
@@ -44,17 +34,6 @@ export const ParentLoginScreen: React.FC<ParentLoginScreenProps> = ({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState<'google' | 'password' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-
-  // Child quick-enroll drawer
-  const [showChildEntry, setShowChildEntry] = useState(false);
-  const [childCode, setChildCode] = useState('');
-
-  const handleCopyPublicUrl = () => {
-    navigator.clipboard.writeText(publicUrl);
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 2000);
-  };
 
   const handleGoogleSignIn = async () => {
     setError(null);
@@ -125,48 +104,9 @@ export const ParentLoginScreen: React.FC<ParentLoginScreenProps> = ({
     }
   };
 
-  const handleChildCodeSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = childCode.replace(/\D/g, '');
-    if (cleaned.length === 6) {
-      onEnterChildCode(cleaned);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-4 sm:p-6">
-      {/* Top Public URL Bar */}
-      <div className="max-w-5xl w-full mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5 text-slate-950" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm text-white">FamilyGuard</span>
-              <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                Parent Portal
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 truncate">
-              Permanent Remote Child Access &amp; Live Activity Tracking
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 min-w-0">
-          <Globe className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-          <span className="text-[11px] font-mono text-slate-300 truncate">{publicUrl}</span>
-          <button
-            type="button"
-            onClick={handleCopyPublicUrl}
-            className="min-h-[32px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
-          >
-            {copiedUrl ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-            <span>{copiedUrl ? 'Copied' : 'Copy URL'}</span>
-          </button>
-        </div>
-      </div>
+      <div />
 
       {/* Main Centered Auth Card */}
       <div className="max-w-md w-full mx-auto my-6 space-y-4">
@@ -325,42 +265,6 @@ export const ParentLoginScreen: React.FC<ParentLoginScreenProps> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
-        </div>
-
-        {/* Child Device Direct Pairing Entry */}
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
-          <button
-            type="button"
-            onClick={() => setShowChildEntry((v) => !v)}
-            className="w-full flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-300 hover:text-white"
-          >
-            <span className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-teal-400 shrink-0" />
-              <span>On a child's device? Connect with a 6-digit code</span>
-            </span>
-            <QrCode className="w-4 h-4 text-slate-500 shrink-0" />
-          </button>
-
-          {showChildEntry && (
-            <form onSubmit={handleChildCodeSubmit} className="flex flex-col sm:flex-row gap-2 pt-1">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={childCode}
-                onChange={(e) => setChildCode(e.target.value.replace(/\D/g, ''))}
-                placeholder="Enter 6-digit code"
-                className="flex-1 min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-base sm:text-sm text-white font-mono tracking-widest text-center focus:outline-none focus:border-teal-500"
-              />
-              <button
-                type="submit"
-                disabled={childCode.length !== 6}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-xs whitespace-nowrap transition-colors"
-              >
-                Connect Child Device
-              </button>
-            </form>
-          )}
         </div>
       </div>
 

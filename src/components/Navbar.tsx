@@ -129,11 +129,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                             alt={child.name}
                             className="w-6 h-6 rounded-full object-cover border border-slate-600"
                           />
-                          <span
-                            className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-900 ${
-                              child.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
-                            }`}
-                          />
+                          <span className="absolute -bottom-0.5 -right-0.5 flex w-2.5 h-2.5">
+                            {child.isOnline && (
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            )}
+                            <span
+                              className={`relative inline-flex w-2.5 h-2.5 rounded-full border border-slate-900 transition-colors duration-300 ${
+                                child.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                              }`}
+                            />
+                          </span>
                         </div>
                         <span className="truncate max-w-[90px]">{child.name.split(' ')[0]}</span>
                         {child.isInternetPaused && (
@@ -242,11 +247,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                       alt={child.name}
                       className="w-6 h-6 rounded-full object-cover border border-slate-600"
                     />
-                    <span
-                      className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-900 ${
-                        child.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
-                      }`}
-                    />
+                    <span className="absolute -bottom-0.5 -right-0.5 flex w-2.5 h-2.5">
+                      {child.isOnline && (
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      )}
+                      <span
+                        className={`relative inline-flex w-2.5 h-2.5 rounded-full border border-slate-900 transition-colors duration-300 ${
+                          child.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                        }`}
+                      />
+                    </span>
                   </div>
                   <span className="truncate max-w-[110px]">{child.name}</span>
                   {child.isInternetPaused && (

@@ -16,19 +16,64 @@ import {
   CloudCog,
   ShieldCheck,
   Smartphone,
-  Info,
+  Link2,
+  ExternalLink,
+  Trash2,
 } from 'lucide-react';
+
+export const HOSTED_APK_URL_STORAGE_KEY = 'familyguard_hosted_apk_url_v1';
+
+export function isValidHttpUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function loadHostedApkUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem(HOSTED_APK_URL_STORAGE_KEY) || '';
+    return isValidHttpUrl(raw) ? raw.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveHostedApkUrl(url: string): string {
+  const trimmed = url.trim();
+  if (typeof window === 'undefined') return isValidHttpUrl(trimmed) ? trimmed : '';
+  try {
+    if (!trimmed) {
+      window.localStorage.removeItem(HOSTED_APK_URL_STORAGE_KEY);
+      return '';
+    }
+    if (!isValidHttpUrl(trimmed)) return '';
+    window.localStorage.setItem(HOSTED_APK_URL_STORAGE_KEY, trimmed);
+    return trimmed;
+  } catch {
+    return isValidHttpUrl(trimmed) ? trimmed : '';
+  }
+}
 
 interface AndroidApkBuilderProps {
   defaultPairingCode?: string;
   defaultChildName?: string;
   compact?: boolean;
+  hostedApkUrl?: string;
+  onHostedApkUrlChange?: (url: string) => void;
 }
 
 export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
   defaultPairingCode = '',
   defaultChildName = 'Child Device',
   compact = false,
+  hostedApkUrl,
+  onHostedApkUrlChange,
 }) => {
   const defaultOrigin =
     typeof window !== 'undefined' && window.location.origin
@@ -55,6 +100,22 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
     }));
   }, [defaultPairingCode, defaultChildName]);
 
+  const [internalHostedUrl, setInternalHostedUrl] = useState<string>(() =>
+    hostedApkUrl !== undefined ? hostedApkUrl : loadHostedApkUrl()
+  );
+  const effectiveHostedUrl = hostedApkUrl !== undefined ? hostedApkUrl : internalHostedUrl;
+  const [apkUrlDraft, setApkUrlDraft] = useState<string>(effectiveHostedUrl);
+  const [apkUrlStatus, setApkUrlStatus] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (hostedApkUrl !== undefined) {
+      setApkUrlDraft(hostedApkUrl);
+    }
+  }, [hostedApkUrl]);
+
   const files = useMemo(() => generateAndroidCompanionProject(config), [config]);
   const [selectedPath, setSelectedPath] = useState<string>('app/src/main/AndroidManifest.xml');
   const [copiedFile, setCopiedFile] = useState<string | null>(null);
@@ -68,6 +129,39 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
     navigator.clipboard.writeText(file.content);
     setCopiedFile(file.path);
     setTimeout(() => setCopiedFile(null), 2000);
+  };
+
+  const handleSaveHostedUrl = () => {
+    const trimmed = apkUrlDraft.trim();
+    if (!trimmed) {
+      handleClearHostedUrl();
+      return;
+    }
+    if (!isValidHttpUrl(trimmed)) {
+      setApkUrlStatus({
+        tone: 'error',
+        text: 'Enter a valid https:// or http:// direct .apk release URL.',
+      });
+      return;
+    }
+    const saved = saveHostedApkUrl(trimmed);
+    setInternalHostedUrl(saved);
+    onHostedApkUrlChange?.(saved);
+    setApkUrlStatus({
+      tone: 'success',
+      text: 'Direct APK download link saved. Bind Device now offers a scannable Android APK QR.',
+    });
+  };
+
+  const handleClearHostedUrl = () => {
+    saveHostedApkUrl('');
+    setInternalHostedUrl('');
+    setApkUrlDraft('');
+    onHostedApkUrlChange?.('');
+    setApkUrlStatus({
+      tone: 'info',
+      text: 'Cleared hosted APK URL.',
+    });
   };
 
   const handleDownloadZip = async () => {
@@ -123,23 +217,24 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
               <Package className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-bold text-white flex items-baseline gap-2.5 flex-wrap">
                 <span>Android Companion APK Project Builder</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-300 border border-teal-500/20">
+                <span className="font-mono tabular-nums text-[11px] font-semibold text-teal-300">
                   {files.length} Ready-to-Build Files
                 </span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Generates a complete Kotlin + Jetpack Compose + WorkManager Android Studio project &amp; GitHub Actions APK pipeline.
+                Generates a complete Kotlin + Jetpack Compose + WorkManager Android Studio project &amp; GitHub Actions Release pipeline.
               </p>
             </div>
           </div>
         </div>
 
         <button
+          type="button"
           onClick={handleDownloadZip}
           disabled={isDownloading}
-          className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-60 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-teal-500/20 transition-all whitespace-nowrap shrink-0"
+          className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-60 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-all whitespace-nowrap shrink-0"
         >
           {downloadDone ? (
             <>
@@ -157,16 +252,115 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
         </button>
       </div>
 
-      {/* Honest Build Runtime Note */}
-      <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-xs text-sky-200 flex items-start gap-2.5">
-        <Info className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
-        <div className="space-y-1">
-          <p className="font-semibold text-sky-100">
-            How to produce the installable <code className="font-mono text-teal-300">app-debug.apk</code>
-          </p>
-          <p className="text-sky-200/90 leading-relaxed">
-            Because this web preview runs in a browser/Node.js sandbox without the Android SDK, download the pre-configured project ZIP above and compile the APK either in <strong>Android Studio</strong> (<code className="font-mono">gradle assembleDebug</code>) or push it to <strong>GitHub</strong> to build the <code className="font-mono">.apk</code> automatically via the included <code className="font-mono">.github/workflows/build-apk.yml</code> workflow.
-          </p>
+      {/* GitHub Actions Cloud APK Pipeline & Hosted Download URL */}
+      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+          <div className="flex items-center gap-2">
+            <CloudCog className="w-4 h-4 text-teal-400 shrink-0" />
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+              Cloud APK Build &amp; Direct Download URL
+            </h4>
+          </div>
+          <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+            Artifact: familyguard-companion-debug.apk
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <div className="bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2.5 space-y-1">
+            <span className="font-mono tabular-nums text-[11px] font-bold text-emerald-400">
+              01. Export ZIP
+            </span>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Download the project ZIP pre-filled with your dashboard URL and pairing PIN.
+            </p>
+          </div>
+          <div className="bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2.5 space-y-1">
+            <span className="font-mono tabular-nums text-[11px] font-bold text-teal-400">
+              02. Auto-Build on GitHub
+            </span>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Push to GitHub — <code className="font-mono text-teal-300">.github/workflows/build-apk.yml</code> builds &amp; publishes the <code className="font-mono text-teal-300">latest</code> release APK.
+            </p>
+          </div>
+          <div className="bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2.5 space-y-1">
+            <span className="font-mono tabular-nums text-[11px] font-bold text-sky-400">
+              03. Surface APK QR
+            </span>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Save the GitHub Release <code className="font-mono text-sky-300">.apk</code> URL below so the Bind Device modal shows a scannable APK QR.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="block space-y-1.5">
+            <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Hosted APK Download URL (Optional — enables direct APK QR in Bind Device)</span>
+            </span>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                value={apkUrlDraft}
+                onChange={(e) => {
+                  setApkUrlDraft(e.target.value);
+                  if (apkUrlStatus) setApkUrlStatus(null);
+                }}
+                placeholder="https://github.com/your-org/familyguard-android/releases/download/latest/familyguard-companion-debug.apk"
+                className="flex-1 min-w-0 min-h-[44px] sm:min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs font-mono text-teal-200 placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSaveHostedUrl}
+                  className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save Link</span>
+                </button>
+                {(effectiveHostedUrl || apkUrlDraft) && (
+                  <button
+                    type="button"
+                    onClick={handleClearHostedUrl}
+                    className="min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </label>
+
+          {effectiveHostedUrl && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2 text-emerald-200">
+              <span className="truncate font-mono">{effectiveHostedUrl}</span>
+              <a
+                href={effectiveHostedUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:text-emerald-200 whitespace-nowrap shrink-0"
+              >
+                <span>Test Link</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
+          {apkUrlStatus && (
+            <p
+              className={`text-[11px] font-medium ${
+                apkUrlStatus.tone === 'error'
+                  ? 'text-rose-400'
+                  : apkUrlStatus.tone === 'success'
+                  ? 'text-emerald-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              {apkUrlStatus.text}
+            </p>
+          )}
         </div>
       </div>
 
@@ -203,7 +397,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
             onChange={(e) =>
               setConfig((prev) => ({ ...prev, pairingCode: e.target.value.replace(/\D/g, '') }))
             }
-            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-emerald-300 font-mono tracking-widest focus:outline-none focus:border-teal-500"
+            className="w-full min-h-[44px] sm:min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-emerald-300 font-mono tracking-widest tabular-nums focus:outline-none focus:border-teal-500"
           />
         </label>
 
@@ -223,29 +417,27 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
         <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
           <Smartphone className="w-4 h-4 text-teal-400 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold text-white">Jetpack Compose UI & LockActivity</p>
-            <p className="text-slate-400 text-[11px] mt-0.5">
-              Pairing screen, runtime permission requester, Bedtime lockout overlay, and Emergency SOS dialer.
+            <p className="font-bold text-white">4-Step Compose Onboarding &amp; Lock UI</p>
+            <p className="text-slate-400 text-[11px] mt-0.5 leading-relaxed">
+              Guardian consent, 3s confirmation dialog, avatar &amp; age editor, permissions walkthrough, Bedtime Lock &amp; 911 SOS.
             </p>
           </div>
         </div>
         <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
           <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold text-white">FCM Push + WorkManager Sync</p>
-            <p className="text-slate-400 text-[11px] mt-0.5">
-              Includes <code className="font-mono text-teal-300">FcmPolicyService</code>,{' '}
-              <code className="font-mono text-teal-300">PolicySyncWorker</code>,{' '}
-              <code className="font-mono text-teal-300">WebFilterVpnService</code>, and Play-compliant manifest.
+            <p className="font-bold text-white">Deep-Links, Telemetry &amp; Prompts</p>
+            <p className="text-slate-400 text-[11px] mt-0.5 leading-relaxed">
+              Handles <code className="font-mono text-teal-300">familyguard://</code> + HTTPS links, GPS/battery/UsageStats sync, camera, mic &amp; screen-share prompts.
             </p>
           </div>
         </div>
         <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
-          <CloudCog className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
+          <CloudCog className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold text-white">Auto-Build APK Workflow</p>
-            <p className="text-slate-400 text-[11px] mt-0.5">
-              Bundled GitHub Actions workflow builds <code className="font-mono text-indigo-300">app-debug.apk</code> in the cloud with JDK 17 + Gradle 8.7.
+            <p className="font-bold text-white">GitHub Actions Cloud APK Release</p>
+            <p className="text-slate-400 text-[11px] mt-0.5 leading-relaxed">
+              Bundled workflow compiles <code className="font-mono text-sky-300">familyguard-companion-debug.apk</code> with JDK 17 + SDK 34 and publishes a direct Release URL.
             </p>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BellRing,
   Clock,
@@ -18,6 +19,8 @@ import {
   Ban,
   Package,
   QrCode,
+  Battery,
+  BatteryCharging,
 } from 'lucide-react';
 import type {
   RemoteCommandAction,
@@ -183,16 +186,77 @@ export const RemoteControlPanel: React.FC<RemoteControlPanelProps> = ({
               Remote Android Control — {child.name}
             </h1>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-              <span className={child.isOnline ? 'text-emerald-400 font-medium' : 'text-slate-300 font-medium'}>
-                {connectionText}
+              <span
+                className={`inline-flex items-center gap-1.5 font-medium transition-colors duration-300 ${
+                  child.isOnline ? 'text-emerald-400' : 'text-slate-300'
+                }`}
+              >
+                <span className="relative flex h-2 w-2">
+                  {child.isOnline && (
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 transition-colors duration-300 ${
+                      child.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                    }`}
+                  />
+                </span>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={connectionText}
+                    initial={{ opacity: 0, y: 2 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -2 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {connectionText}
+                  </motion.span>
+                </AnimatePresence>
               </span>
               <span aria-hidden="true">·</span>
               <span>{child.deviceModel}</span>
               <span aria-hidden="true">·</span>
               <span>{child.osVersion}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">
-                Battery {child.batteryLevel > 0 ? `${child.batteryLevel}%` : '—'}
+              <span
+                className={`inline-flex items-center gap-1 font-mono tabular-nums transition-colors duration-300 ${
+                  child.isCharging
+                    ? 'text-emerald-400'
+                    : child.batteryLevel > 0 && child.batteryLevel <= 20
+                    ? 'text-rose-400'
+                    : 'text-slate-300'
+                }`}
+              >
+                <span
+                  className={
+                    child.isCharging || (child.batteryLevel > 0 && child.batteryLevel <= 20)
+                      ? 'animate-pulse inline-flex'
+                      : 'inline-flex'
+                  }
+                >
+                  {child.isCharging ? (
+                    <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Battery
+                      className={`w-3.5 h-3.5 ${
+                        child.batteryLevel > 0 && child.batteryLevel <= 20
+                          ? 'text-rose-400'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                  )}
+                </span>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={child.batteryLevel > 0 ? child.batteryLevel : 'none'}
+                    initial={{ opacity: 0, y: 2 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -2 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {child.batteryLevel > 0 ? `${child.batteryLevel}%` : '—'}
+                  </motion.span>
+                </AnimatePresence>
               </span>
               <span aria-hidden="true">·</span>
               <span>Last seen {child.lastSeen}</span>

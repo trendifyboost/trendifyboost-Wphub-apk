@@ -18,6 +18,18 @@ export interface GeneratedAndroidFile {
   content: string;
 }
 
+function extractSafeHost(urlString: string): string | null {
+  try {
+    const parsed = new URL(urlString);
+    if (parsed.protocol === 'https:' && parsed.hostname && /^[a-zA-Z0-9.-]+$/.test(parsed.hostname)) {
+      return parsed.hostname;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function generateAndroidCompanionProject(
   config: AndroidProjectConfig
 ): GeneratedAndroidFile[] {
@@ -26,7 +38,23 @@ export function generateAndroidCompanionProject(
   const safePkg =
     config.packageName.replace(/[^a-zA-Z0-9_.]/g, '').trim() || 'com.familyguard.companion';
   const safeUrl = config.dashboardUrl.replace(/\/+$/, '') || 'https://your-dashboard-url.example';
-  const safeCode = config.pairingCode.trim() || '';
+  const safeCode = config.pairingCode.replace(/\D/g, '').slice(0, 6);
+  const safeChildName = config.childName.replace(/"/g, '').trim() || 'Child Device';
+  const deepLinkHost = extractSafeHost(safeUrl);
+
+  const httpsDeepLinkFilter = deepLinkHost
+    ? `
+            <!-- Direct HTTPS Invite Link Deep-Link -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="${deepLinkHost}"
+                    android:pathPrefix="/" />
+            </intent-filter>`
+    : '';
 
   const files: GeneratedAndroidFile[] = [
     {
@@ -50,7 +78,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "${safeAppName.replace(/[^a-zA-Z0-9_-]/g, '')}"
+rootProject.name = "${safeAppName.replace(/[^a-zA-Z0-9_-]/g, '') || 'FamilyGuardCompanion'}"
 include(":app")
 `,
     },
@@ -81,7 +109,7 @@ android.nonTransitiveRClass=true
       path: 'app/build.gradle.kts',
       category: 'Gradle',
       language: 'kotlin',
-      description: 'App module config with Compose, FCM, WorkManager, OkHttp, and Play Services Location',
+      description: 'App module config with Compose Material 3, WorkManager, FCM, OkHttp, and Location',
       content: `plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -105,6 +133,7 @@ android {
 
         buildConfigField("String", "DASHBOARD_BASE_URL", "\\"${safeUrl}\\"")
         buildConfigField("String", "DEFAULT_PAIRING_CODE", "\\"${safeCode}\\"")
+        buildConfigField("String", "DEFAULT_CHILD_NAME", "\\"${safeChildName}\\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -158,6 +187,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
 
     // Background Policy Sync (WorkManager)
     implementation("androidx.work:work-runtime-ktx:2.9.1")
@@ -179,7 +209,7 @@ dependencies {
       path: 'app/proguard-rules.pro',
       category: 'Gradle',
       language: 'properties',
-      description: 'ProGuard keep rules for policy models and FCM service',
+      description: 'ProGuard keep rules for policy models and sync services',
       content: `# Keep FamilyGuard companion models and sync services
 -keep class ${safePkg}.** { *; }
 `,
@@ -188,21 +218,19 @@ dependencies {
       path: 'app/src/main/AndroidManifest.xml',
       category: 'Manifest & XML',
       language: 'xml',
-      description: 'Google Play compliant manifest (minimal scoped permissions, VpnService web filter, overlay lock, and visible foreground sync)',
+      description: 'Google Play compliant manifest with transparent permissions, deep-link intent filters, VpnService firewall, and lock activity',
       content: `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Location: foreground telemetry + geofence checks (transparent, non-covert) -->
+    <!-- Location: transparent safety check-ins and safe zones -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- Camera: QR pairing handshake only -->
+    <!-- Camera & Microphone: disclosed check-ins and QR onboarding (shows OS active indicator) -->
     <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Contacts: trusted emergency contacts (read-only) -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Screen-time enforcement (Usage Access + Overlay Lock Screen) -->
     <uses-permission
@@ -210,17 +238,19 @@ dependencies {
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Foreground sync service, notifications, and network state -->
+    <!-- Background sync, notifications, screen-share foreground type, and boot restore -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Optional hardware features for compatibility across devices -->
+    <!-- Optional hardware features for broad device compatibility -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
@@ -236,11 +266,22 @@ dependencies {
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.FamilyGuardCompanion">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Custom Scheme Deep-Link (familyguard://connect?code=123456&guardian=...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="familyguard"
+                    android:host="connect" />
+            </intent-filter>${httpsDeepLinkFilter}
         </activity>
 
         <activity
@@ -252,7 +293,7 @@ dependencies {
             android:turnScreenOn="true"
             android:theme="@style/Theme.FamilyGuardCompanion" />
 
-        <!-- Local DNS/Domain Web Content Firewall (no third-party proxy required) -->
+        <!-- Local DNS/Domain Web Content Firewall -->
         <service
             android:name=".filter.WebFilterVpnService"
             android:exported="false"
@@ -297,40 +338,65 @@ dependencies {
       path: `app/src/main/java/${pkgPath}/MainActivity.kt`,
       category: 'Kotlin Source',
       language: 'kotlin',
-      description: 'Jetpack Compose companion screen: 6-digit REST pairing, Play-safe permissions, live policy status, and Emergency SOS',
+      description: '4-step Jetpack Compose onboarding wizard (Guardian Consent, 3s Confirmation, Edit Profile, Categorized Permissions), Deep-Link handling, Live Companion Dashboard, and Fix Permission Issues sheet',
       content: `package ${safePkg}
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.VpnService
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import ${safePkg}.data.ChildProfilePrefs
 import ${safePkg}.data.PolicyRepository
 import ${safePkg}.filter.WebFilterVpnService
 import ${safePkg}.sync.PolicySyncWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -338,64 +404,225 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.Calendar
+
+private val Slate950 = Color(0xFF020617)
+private val Slate900 = Color(0xFF0F172A)
+private val Slate800 = Color(0xFF1E293B)
+private val Slate700 = Color(0xFF334155)
+private val Slate400 = Color(0xFF94A3B8)
+private val Slate300 = Color(0xFFCBD5E1)
+private val Emerald500 = Color(0xFF10B981)
+private val Emerald400 = Color(0xFF34D399)
+private val Teal400 = Color(0xFF2DD4BF)
+private val Teal500 = Color(0xFF14B8A6)
+private val Rose500 = Color(0xFFF43F5E)
+private val Amber400 = Color(0xFFFBBF24)
+
+private enum class OnboardingStep {
+    CONSENT,
+    CODE,
+    PROFILE,
+    PERMISSIONS,
+    COMPLETED
+}
+
+private data class AvatarChoice(
+    val id: String,
+    val emoji: String,
+    val label: String,
+    val tint: Color
+)
+
+private val AVATAR_CHOICES = listOf(
+    AvatarChoice("grapes", "🍇", "Grapes", Color(0xFF0EA5E9)),
+    AvatarChoice("apple", "🍎", "Apple", Color(0xFFD946EF)),
+    AvatarChoice("pineapple", "🍍", "Pineapple", Color(0xFF10B981)),
+    AvatarChoice("pear", "🍐", "Pear", Color(0xFFF59E0B)),
+    AvatarChoice("citrus", "🍊", "Citrus", Color(0xFF84CC16)),
+    AvatarChoice("carrot", "🥕", "Carrot", Color(0xFFF97316)),
+    AvatarChoice("fox", "🦊", "Fox", Color(0xFF6366F1))
+)
+
+private val MONTH_NAMES = listOf(
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+)
+
+data class DeepLinkPayload(
+    val pairingCode: String? = null,
+    val guardianEmail: String? = null
+)
 
 class MainActivity : ComponentActivity() {
+    private var deepLinkState by mutableStateOf(DeepLinkPayload())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Schedule periodic background sync (WorkManager every 15 minutes)
+        deepLinkState = parseDeepLink(intent)
         PolicySyncWorker.schedulePeriodicSync(applicationContext)
 
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFF14B8A6),
-                    background = Color(0xFF020617),
-                    surface = Color(0xFF0F172A),
-                    onPrimary = Color(0xFF020617),
+                    primary = Teal500,
+                    background = Slate950,
+                    surface = Slate900,
+                    onPrimary = Slate950,
                     onBackground = Color(0xFFF8FAFC),
                     onSurface = Color(0xFFF8FAFC)
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    CompanionHomeScreen()
+                Surface(modifier = Modifier.fillMaxSize(), color = Slate950) {
+                    FamilyGuardApp(deepLink = deepLinkState)
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deepLinkState = parseDeepLink(intent)
+    }
+
+    private fun parseDeepLink(intent: Intent?): DeepLinkPayload {
+        val data = intent?.data ?: return DeepLinkPayload()
+        val rawCode = data.getQueryParameter("connect")
+            ?: data.getQueryParameter("code")
+            ?: ""
+        val cleanCode = rawCode.filter { it.isDigit() }.take(6).ifBlank { null }
+        val guardian = data.getQueryParameter("guardian")?.trim()?.ifBlank { null }
+        return DeepLinkPayload(pairingCode = cleanCode, guardianEmail = guardian)
+    }
 }
 
 @Composable
-fun CompanionHomeScreen() {
+private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
     val context = LocalContext.current
     val repo = remember { PolicyRepository(context) }
     val httpClient = remember { OkHttpClient() }
     val scope = rememberCoroutineScope()
 
-    var serverUrl by remember { mutableStateOf(repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)) }
-    var pairingCode by remember { mutableStateOf(repo.getPairingCode() ?: BuildConfig.DEFAULT_PAIRING_CODE) }
     var isPaired by remember { mutableStateOf(repo.isPaired()) }
-    var isPairing by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("Ready to pair with Parent Dashboard") }
-    var policy by remember { mutableStateOf(repo.loadPolicy()) }
+    var currentStep by remember { mutableStateOf(OnboardingStep.CONSENT) }
 
-    val requiredPermissions = remember {
-        buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.READ_CONTACTS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
+    // Configuration & Binding State
+    var serverUrl by remember { mutableStateOf(repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)) }
+    var pairingCode by remember {
+        mutableStateOf(
+            deepLink.pairingCode
+                ?: repo.getPairingCode()
+                ?: BuildConfig.DEFAULT_PAIRING_CODE
+        )
+    }
+    var guardianEmail by remember {
+        mutableStateOf(deepLink.guardianEmail ?: repo.getGuardianEmail() ?: "")
+    }
+    var validatedChildName by remember { mutableStateOf<String?>(null) }
+    var validatingCode by remember { mutableStateOf(false) }
+    var enrollError by remember { mutableStateOf<String?>(null) }
+
+    // Consent & 3-second Guardian Confirmation
+    var consentAccepted by remember { mutableStateOf(false) }
+    var showGuardianConfirm by remember { mutableStateOf(false) }
+    var confirmCountdown by remember { mutableIntStateOf(3) }
+
+    // Step 3: Profile Editor
+    val savedProfile = remember { repo.loadProfile() }
+    var selectedAvatarId by remember { mutableStateOf(savedProfile.avatarId) }
+    var childName by remember {
+        mutableStateOf(
+            savedProfile.childName.ifBlank { BuildConfig.DEFAULT_CHILD_NAME }
+        )
+    }
+    var deviceLabel by remember { mutableStateOf(Build.MODEL ?: "Android Device") }
+    val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+    var birthYear by remember { mutableIntStateOf(savedProfile.birthYear ?: (currentYear - 9)) }
+    var birthMonth by remember { mutableIntStateOf(savedProfile.birthMonth ?: 0) }
+
+    // Step 4: Categorized Permission Toggles
+    var allowTelemetry by remember { mutableStateOf(true) }
+    var allowRemoteControl by remember { mutableStateOf(true) }
+    var allowLocation by remember { mutableStateOf(true) }
+    var allowNotifications by remember { mutableStateOf(true) }
+    var allowCamera by remember { mutableStateOf(true) }
+    var allowMicrophone by remember { mutableStateOf(true) }
+    var allowScreenShare by remember { mutableStateOf(true) }
+    var screenSharePromptVerified by remember { mutableStateOf(false) }
+    var pairingBusy by remember { mutableStateOf(false) }
+
+    // Update when a new QR / invite deep-link arrives
+    LaunchedEffect(deepLink) {
+        deepLink.pairingCode?.let { code ->
+            if (code.length == 6) pairingCode = code
+        }
+        deepLink.guardianEmail?.let { g ->
+            guardianEmail = g
+            repo.saveGuardianEmail(g)
+        }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
+    // 3-second countdown inside Guardian Confirmation modal
+    LaunchedEffect(showGuardianConfirm) {
+        if (showGuardianConfirm) {
+            confirmCountdown = 3
+            while (confirmCountdown > 0) {
+                delay(1000L)
+                confirmCountdown -= 1
+            }
+        }
+    }
+
+    // Auto-validate 6-digit binding code against /api/device/pair/validate
+    LaunchedEffect(pairingCode, serverUrl, isPaired) {
+        if (isPaired || pairingCode.length != 6) {
+            validatedChildName = null
+            return@LaunchedEffect
+        }
+        val base = serverUrl.trim().trimEnd('/')
+        if (!base.startsWith("http://") && !base.startsWith("https://")) return@LaunchedEffect
+        validatingCode = true
+        enrollError = null
+        val check = withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject().put("pairingCode", pairingCode).toString()
+                val req = Request.Builder()
+                    .url("\$base/api/device/pair/validate")
+                    .post(body.toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) {
+                        val msg = runCatching {
+                            JSONObject(raw).optJSONObject("error")?.optString("message")
+                        }.getOrNull()
+                        error(msg?.takeIf { it.isNotBlank() } ?: "Invalid or expired binding code.")
+                    }
+                    JSONObject(raw).optString("childName", "")
+                }
+            }
+        }
+        validatingCode = false
+        check.onSuccess { matched ->
+            validatedChildName = matched.ifBlank { null }
+            if (matched.isNotBlank() && (childName.isBlank() || childName == BuildConfig.DEFAULT_CHILD_NAME)) {
+                childName = matched
+            }
+        }.onFailure { err ->
+            validatedChildName = null
+            enrollError = err.message
+        }
+    }
+
+    val runtimePermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val grantedCount = results.values.count { it }
-        statusMessage = "Permissions updated: \$grantedCount / \${results.size} granted"
+    ) { }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        screenSharePromptVerified = (result.resultCode == Activity.RESULT_OK)
     }
 
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -403,203 +630,1160 @@ fun CompanionHomeScreen() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             context.startService(Intent(context, WebFilterVpnService::class.java))
-            statusMessage = "Local Web Content Firewall enabled"
         }
+    }
+
+    fun launchSelectedRuntimePermissions() {
+        val perms = buildList {
+            if (allowLocation) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (allowCamera) add(Manifest.permission.CAMERA)
+            if (allowMicrophone) add(Manifest.permission.RECORD_AUDIO)
+            if (allowNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (perms.isNotEmpty()) {
+            runtimePermLauncher.launch(perms.toTypedArray())
+        }
+    }
+
+    fun completeBinding() {
+        val base = serverUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://") && !base.startsWith("http://")) {
+            enrollError = "Server URL must start with https:// or http://"
+            return
+        }
+        val code = pairingCode.trim()
+        if (code.length != 6) {
+            enrollError = "Enter a valid 6-digit binding code."
+            currentStep = OnboardingStep.CODE
+            return
+        }
+        launchSelectedRuntimePermissions()
+        repo.saveBaseUrl(base)
+        repo.saveProfile(
+            ChildProfilePrefs(
+                childName = childName.trim().ifBlank { validatedChildName ?: "Child" },
+                deviceLabel = deviceLabel.trim().ifBlank { Build.MODEL ?: "Android Device" },
+                avatarId = selectedAvatarId,
+                birthYear = birthYear,
+                birthMonth = birthMonth,
+                guardianEmail = guardianEmail
+            )
+        )
+
+        scope.launch {
+            pairingBusy = true
+            enrollError = null
+            val pairResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val androidId = Settings.Secure.getString(
+                        context.contentResolver,
+                        Settings.Secure.ANDROID_ID
+                    ) ?: "android-device"
+                    val payload = JSONObject().apply {
+                        put("pairingCode", code)
+                        put("deviceUid", androidId)
+                        put("deviceModel", deviceLabel.trim().ifBlank { Build.MODEL ?: "Android" })
+                        put("osVersion", "Android \${Build.VERSION.RELEASE}")
+                        put("appVersion", BuildConfig.VERSION_NAME)
+                    }
+                    val req = Request.Builder()
+                        .url("\$base/api/device/pair")
+                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    httpClient.newCall(req).execute().use { res ->
+                        val raw = res.body?.string().orEmpty()
+                        if (!res.isSuccessful) {
+                            val errMsg = runCatching {
+                                JSONObject(raw).optJSONObject("error")?.optString("message")
+                            }.getOrNull()
+                            error(errMsg?.takeIf { it.isNotBlank() } ?: "Pairing failed (HTTP \${res.code})")
+                        }
+                        JSONObject(raw).getString("deviceToken")
+                    }
+                }
+            }
+            pairingBusy = false
+            pairResult.onSuccess { token ->
+                repo.savePairing(code, token)
+                PolicySyncWorker.schedulePeriodicSync(context)
+                PolicySyncWorker.triggerImmediateSync(context)
+                currentStep = OnboardingStep.COMPLETED
+            }.onFailure { err ->
+                enrollError = err.message ?: "Unable to connect to FamilyGuard server."
+            }
+        }
+    }
+
+    if (isPaired) {
+        ConnectedCompanionScreen(
+            repo = repo,
+            httpClient = httpClient,
+            onRequestRuntimePermissions = { perms ->
+                runtimePermLauncher.launch(perms)
+            },
+            onRequestScreenShare = {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                if (mpm != null) {
+                    screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                }
+            },
+            onPrepareVpn = {
+                val prepare = VpnService.prepare(context)
+                if (prepare != null) vpnLauncher.launch(prepare)
+                else context.startService(Intent(context, WebFilterVpnService::class.java))
+            },
+            onUnpairedReset = {
+                repo.clearPairing()
+                isPaired = false
+                currentStep = OnboardingStep.CONSENT
+            }
+        )
+        return
+    }
+
+    if (currentStep == OnboardingStep.COMPLETED) {
+        SetupCompletedScreen(
+            childName = childName.ifBlank { "Child" },
+            guardianEmail = guardianEmail,
+            onOpenDashboard = { isPaired = true }
+        )
+        return
+    }
+
+    // Guided 4-Step Wizard Container
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Slate950)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Brand Header
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Teal500),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = Slate950
+                )
+            }
+            Column {
+                Text(
+                    text = "${safeAppName}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = "Transparent Device Setup",
+                    fontSize = 12.sp,
+                    color = Slate400
+                )
+            }
+        }
+
+        // 4-Step Progress Bar
+        val stepItems = listOf(
+            OnboardingStep.CONSENT to "1. Consent",
+            OnboardingStep.CODE to "2. Bind",
+            OnboardingStep.PROFILE to "3. Profile",
+            OnboardingStep.PERMISSIONS to "4. Access"
+        )
+        val currentIdx = stepItems.indexOfFirst { it.first == currentStep }.coerceAtLeast(0)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            stepItems.forEachIndexed { idx, (_, label) ->
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                when {
+                                    idx < currentIdx -> Emerald500
+                                    idx == currentIdx -> Teal400
+                                    else -> Slate800
+                                }
+                            )
+                    )
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (idx == currentIdx) FontWeight.Bold else FontWeight.Medium,
+                        color = if (idx <= currentIdx) Color.White else Slate400
+                    )
+                }
+            }
+        }
+
+        AnimatedContent(
+            targetState = currentStep,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "onboardingStep"
+        ) { step ->
+            when (step) {
+                OnboardingStep.CONSENT -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Slate900),
+                        border = BorderStroke(1.dp, Slate800),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Text(
+                                text = "Guardian Consent",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Review how FamilyGuard works transparently before connecting this phone.",
+                                fontSize = 13.sp,
+                                color = Slate400
+                            )
+
+                            DisclosureBullet("Always visible in the app drawer with an active protection banner.")
+                            DisclosureBullet("Supports screen time, bedtime lock, alarm, notices, and GPS safety zones.")
+                            DisclosureBullet("Camera, microphone, and screen sharing always use native OS prompts and indicators. Call logs and SMS are never accessed.")
+
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Slate950)
+                                    .border(
+                                        1.dp,
+                                        if (consentAccepted) Emerald500.copy(alpha = 0.5f) else Slate800,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { consentAccepted = !consentAccepted }
+                                    .padding(12.dp)
+                            ) {
+                                Checkbox(
+                                    checked = consentAccepted,
+                                    onCheckedChange = { consentAccepted = it }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "I confirm I am the legal guardian of this device and agree to FamilyGuard's transparent monitoring policy.",
+                                    fontSize = 12.sp,
+                                    color = Slate300,
+                                    lineHeight = 17.sp
+                                )
+                            }
+
+                            Button(
+                                enabled = consentAccepted,
+                                onClick = { currentStep = OnboardingStep.CODE },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Accept & Continue", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                OnboardingStep.CODE -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Slate900),
+                        border = BorderStroke(1.dp, Slate800),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "Enter Binding Code",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Enter the 6-digit code shown in your parent's dashboard or open your invite QR link.",
+                                fontSize = 13.sp,
+                                color = Slate400
+                            )
+
+                            if (!enrollError.isNullOrBlank()) {
+                                Surface(
+                                    color = Rose500.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Rose500.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = enrollError!!,
+                                        color = Color(0xFFFDA4AF),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = pairingCode,
+                                onValueChange = { next ->
+                                    enrollError = null
+                                    pairingCode = next.filter { it.isDigit() }.take(6)
+                                },
+                                label = { Text("6-Digit Binding Code") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    letterSpacing = 6.sp
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (validatingCode) {
+                                Text("Checking code with server...", fontSize = 12.sp, color = Slate400)
+                            } else if (!validatedChildName.isNullOrBlank()) {
+                                Text(
+                                    text = "Matched child profile: \$validatedChildName",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Emerald400
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = serverUrl,
+                                onValueChange = { serverUrl = it.trim() },
+                                label = { Text("Dashboard Server URL") },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { currentStep = OnboardingStep.CONSENT },
+                                    modifier = Modifier.height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Back")
+                                }
+                                Button(
+                                    enabled = pairingCode.length == 6 && !validatingCode && enrollError == null,
+                                    onClick = { showGuardianConfirm = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Bind Device", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OnboardingStep.PROFILE -> {
+                    val age = remember(birthYear, birthMonth) {
+                        val now = Calendar.getInstance()
+                        var years = now.get(Calendar.YEAR) - birthYear
+                        if (now.get(Calendar.MONTH) < birthMonth) years -= 1
+                        years.coerceAtLeast(1)
+                    }
+                    var yearMenuExpanded by remember { mutableStateOf(false) }
+                    var monthMenuExpanded by remember { mutableStateOf(false) }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Slate900),
+                        border = BorderStroke(1.dp, Slate800),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "Edit Child's Profile",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text("Avatar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate300)
+
+                            // Avatar Grid (2 rows of 4)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AVATAR_CHOICES.chunked(4).forEach { rowItems ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        rowItems.forEach { item ->
+                                            val selected = selectedAvatarId == item.id
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(item.tint.copy(alpha = 0.2f))
+                                                    .border(
+                                                        width = if (selected) 2.dp else 1.dp,
+                                                        color = if (selected) Emerald400 else item.tint.copy(alpha = 0.45f),
+                                                        shape = RoundedCornerShape(16.dp)
+                                                    )
+                                                    .clickable { selectedAvatarId = item.id },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(text = item.emoji, fontSize = 26.sp)
+                                            }
+                                        }
+                                        repeat(4 - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = childName,
+                                onValueChange = { childName = it },
+                                label = { Text("Child's Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = deviceLabel,
+                                onValueChange = { deviceLabel = it },
+                                label = { Text("Device Label") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Text(
+                                text = "Date of birth (\$age years old)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Slate300
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { yearMenuExpanded = true },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(birthYear.toString())
+                                    }
+                                    DropdownMenu(
+                                        expanded = yearMenuExpanded,
+                                        onDismissRequest = { yearMenuExpanded = false }
+                                    ) {
+                                        (currentYear - 18..currentYear - 3).reversed().forEach { yr ->
+                                            DropdownMenuItem(
+                                                text = { Text(yr.toString()) },
+                                                onClick = {
+                                                    birthYear = yr
+                                                    yearMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(modifier = Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { monthMenuExpanded = true },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(MONTH_NAMES.getOrElse(birthMonth) { "January" })
+                                    }
+                                    DropdownMenu(
+                                        expanded = monthMenuExpanded,
+                                        onDismissRequest = { monthMenuExpanded = false }
+                                    ) {
+                                        MONTH_NAMES.forEachIndexed { idx, name ->
+                                            DropdownMenuItem(
+                                                text = { Text(name) },
+                                                onClick = {
+                                                    birthMonth = idx
+                                                    monthMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { currentStep = OnboardingStep.CODE },
+                                    modifier = Modifier.height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Back")
+                                }
+                                Button(
+                                    onClick = { currentStep = OnboardingStep.PERMISSIONS },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Done", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OnboardingStep.PERMISSIONS -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Slate900),
+                        border = BorderStroke(1.dp, Slate800),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Grant Device Permissions",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Enable transparent safety features below. Standard Android prompts confirm each grant.",
+                                fontSize = 12.sp,
+                                color = Slate400
+                            )
+
+                            if (!enrollError.isNullOrBlank()) {
+                                Surface(
+                                    color = Rose500.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Rose500.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = enrollError!!,
+                                        color = Color(0xFFFDA4AF),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+
+                            PermissionToggleCard(
+                                title = "Usage Limits & Remote Control",
+                                subtitle = "Screen time limits, bedtime lock, alarm & internet pause",
+                                checked = allowTelemetry && allowRemoteControl,
+                                onCheckedChange = {
+                                    allowTelemetry = it
+                                    allowRemoteControl = it
+                                }
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Usage Access", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:\${context.packageName}")
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Overlay Lock", fontSize = 11.sp)
+                                }
+                            }
+
+                            PermissionToggleCard(
+                                title = "Location & Parent Notices",
+                                subtitle = "Live GPS safe zones, battery status & high-priority alerts",
+                                checked = allowLocation && allowNotifications,
+                                onCheckedChange = {
+                                    allowLocation = it
+                                    allowNotifications = it
+                                }
+                            )
+
+                            PermissionToggleCard(
+                                title = "Camera & Microphone",
+                                subtitle = "Disclosed check-ins with visible Android indicator",
+                                checked = allowCamera && allowMicrophone,
+                                onCheckedChange = {
+                                    allowCamera = it
+                                    allowMicrophone = it
+                                }
+                            )
+
+                            PermissionToggleCard(
+                                title = "Screen Sharing (Per-Session)",
+                                subtitle = "Always asks Android system MediaProjection consent",
+                                checked = allowScreenShare,
+                                onCheckedChange = { allowScreenShare = it }
+                            )
+                            if (allowScreenShare) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                                        if (mpm != null) {
+                                            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        if (screenSharePromptVerified) "Screen Share Consent Verified"
+                                        else "Verify Screen Share Prompt",
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val prepare = VpnService.prepare(context)
+                                    if (prepare != null) vpnLauncher.launch(prepare)
+                                    else context.startService(Intent(context, WebFilterVpnService::class.java))
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Optional: Enable Local Web Content Firewall", fontSize = 12.sp)
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    enabled = !pairingBusy,
+                                    onClick = { currentStep = OnboardingStep.PROFILE },
+                                    modifier = Modifier.height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Back")
+                                }
+                                Button(
+                                    enabled = !pairingBusy && allowTelemetry && allowRemoteControl,
+                                    onClick = { completeBinding() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        if (pairingBusy) "Binding..." else "Complete Setup & Connect",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OnboardingStep.COMPLETED -> Unit
+            }
+        }
+    }
+
+    // 3-Second Guardian Confirmation Modal
+    if (showGuardianConfirm) {
+        val displayGuardian = guardianEmail.ifBlank { "your parent account" }
+        AlertDialog(
+            onDismissRequest = { showGuardianConfirm = false },
+            containerColor = Slate900,
+            title = {
+                Text("Confirm Guardian Access", color = Color.White, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "The guardian (\$displayGuardian) will be able to manage how this device is used, view safety telemetry, and send remote lock or alarm commands.",
+                    color = Slate300,
+                    fontSize = 13.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showGuardianConfirm = false }) {
+                    Text("Cancel", color = Slate400)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = confirmCountdown <= 0,
+                    onClick = {
+                        showGuardianConfirm = false
+                        currentStep = OnboardingStep.PROFILE
+                    }
+                ) {
+                    Text(if (confirmCountdown > 0) "OK (\${confirmCountdown}s)" else "OK")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DisclosureBullet(text: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CheckCircle,
+            contentDescription = null,
+            tint = Emerald400,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(text = text, fontSize = 12.sp, color = Slate300, lineHeight = 17.sp)
+    }
+}
+
+@Composable
+private fun PermissionToggleCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Slate950)
+            .border(1.dp, Slate800, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = subtitle, fontSize = 11.sp, color = Slate400, lineHeight = 15.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SetupCompletedScreen(
+    childName: String,
+    guardianEmail: String,
+    onOpenDashboard: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Slate950)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(Emerald500.copy(alpha = 0.15f))
+                .border(2.dp, Emerald400, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = Emerald400,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Text("Setup Completed", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "\$childName's device is bound to \${guardianEmail.ifBlank { "your FamilyGuard parent account" }}.",
+            fontSize = 14.sp,
+            color = Slate300,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onOpenDashboard,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text("Open Companion Dashboard", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ConnectedCompanionScreen(
+    repo: PolicyRepository,
+    httpClient: OkHttpClient,
+    onRequestRuntimePermissions: (Array<String>) -> Unit,
+    onRequestScreenShare: () -> Unit,
+    onPrepareVpn: () -> Unit,
+    onUnpairedReset: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val profile = remember { repo.loadProfile() }
+    var policy by remember { mutableStateOf(repo.loadPolicy()) }
+    var statusBanner by remember { mutableStateOf("Connected & protecting transparently") }
+    var showFixSheet by remember { mutableStateOf(false) }
+
+    val batteryManager = remember {
+        context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    }
+    val batteryPct = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 100
+    val avatar = AVATAR_CHOICES.find { it.id == profile.avatarId } ?: AVATAR_CHOICES.first()
+
+    fun hasPerm(perm: String): Boolean =
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+
+    fun hasUsageAccess(): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF020617))
+            .background(Slate950)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(
-            text = "${safeAppName}",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-        Text(
-            text = "Transparent Parental Safety Companion • Target: \${Build.MODEL} (Android \${Build.VERSION.RELEASE})",
-            fontSize = 12.sp,
-            color = Color(0xFF94A3B8)
-        )
-
-        // Pairing Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+        // Persistent Visible Status Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Emerald500.copy(alpha = 0.16f))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = if (isPaired) "Device Paired & Syncing" else "Step 1: Pair Child Device",
-                    fontWeight = FontWeight.Bold,
-                    color = if (isPaired) Color(0xFF34D399) else Color.White
-                )
+            Text(
+                text = "FamilyGuard Active · Managed by \${profile.guardianEmail.ifBlank { "Parent" }}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Emerald400
+            )
+        }
 
-                OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = { serverUrl = it.trim() },
-                    label = { Text("Dashboard Server URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Identity Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Slate900),
+                border = BorderStroke(1.dp, Slate800),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(avatar.tint.copy(alpha = 0.2f))
+                            .border(1.dp, avatar.tint.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(avatar.emoji, fontSize = 26.sp)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile.childName.ifBlank { "Child Device" },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "\${profile.deviceLabel} · Battery \$batteryPct%",
+                            fontSize = 12.sp,
+                            color = Slate400
+                        )
+                    }
+                    Text(
+                        text = "Bound",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Emerald400
+                    )
+                }
+            }
 
-                OutlinedTextField(
-                    value = pairingCode,
-                    onValueChange = { pairingCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                    label = { Text("6-Digit Parent Pairing Code") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            // Enforced Policy Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Slate900),
+                border = BorderStroke(1.dp, Slate800),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Active Parent Policy", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Daily Screen Limit: \${policy.dailyLimitMinutes} minutes", color = Slate300, fontSize = 13.sp)
+                    Text("Bedtime Schedule: \${policy.bedtimeStart} – \${policy.bedtimeEnd}", color = Slate300, fontSize = 13.sp)
+                    Text("Internet Paused: \${if (policy.isInternetPaused) "Yes" else "No"}", color = Slate300, fontSize = 13.sp)
+                    Text(
+                        text = "Last Sync: \${policy.lastSyncTimestamp}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = Teal400
+                    )
+                }
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !isPairing,
-                        onClick = {
-                            val normalizedBase = serverUrl.trim().trimEnd('/')
-                            if (!normalizedBase.startsWith("https://") && !normalizedBase.startsWith("http://")) {
-                                statusMessage = "Server URL must start with https:// or http://"
-                                return@Button
-                            }
-                            val code = pairingCode.trim()
-                            if (code.length != 6) {
-                                statusMessage = "Enter the 6-digit numeric code shown on the parent dashboard."
-                                return@Button
-                            }
-                            repo.saveBaseUrl(normalizedBase)
-                            scope.launch {
-                                isPairing = true
-                                statusMessage = "Exchanging pairing code for signed device token..."
-                                val pairResult = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        val body = JSONObject().apply {
-                                            put("pairingCode", code)
-                                            put("deviceModel", Build.MODEL)
-                                            put("osVersion", "Android \${Build.VERSION.RELEASE}")
-                                            put("deviceUid", Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "android-device")
-                                            put("appVersion", BuildConfig.VERSION_NAME)
-                                        }
-                                        val req = Request.Builder()
-                                            .url("\$normalizedBase/api/device/pair")
-                                            .post(body.toString().toRequestBody("application/json".toMediaType()))
-                                            .build()
-                                        httpClient.newCall(req).execute().use { res ->
-                                            val text = res.body?.string().orEmpty()
-                                            if (!res.isSuccessful) {
-                                                val errMsg = runCatching {
-                                                    JSONObject(text).optJSONObject("error")?.optString("message")
-                                                }.getOrNull()
-                                                error(errMsg?.takeIf { it.isNotBlank() } ?: "HTTP \${res.code}: \$text")
-                                            }
-                                            JSONObject(text).getString("deviceToken")
-                                        }
+            // Actions
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        PolicySyncWorker.triggerImmediateSync(context)
+                        policy = repo.loadPolicy()
+                        statusBanner = "Sync requested with parent dashboard"
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Sync Now", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { showFixSheet = true },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Fix Permissions")
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(context, DeviceLockedActivity::class.java).apply {
+                            putExtra("REASON", "BEDTIME_ACTIVE")
+                        }
+                        context.startActivity(intent)
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Preview Lock")
+                }
+                Button(
+                    onClick = {
+                        val token = repo.getDeviceToken()
+                        val base = repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)
+                        if (!token.isNullOrBlank()) {
+                            scope.launch(Dispatchers.IO) {
+                                val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                                val loc = if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) || hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                                    @Suppress("MissingPermission")
+                                    (lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                                        ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER))
+                                } else null
+                                val body = JSONObject().apply {
+                                    put("message", "\${profile.childName.ifBlank { "Child" }} triggered Emergency SOS!")
+                                    if (loc != null) {
+                                        put("location", JSONObject().apply {
+                                            put("lat", loc.latitude)
+                                            put("lng", loc.longitude)
+                                            put("accuracyMeters", loc.accuracy.toInt())
+                                        })
                                     }
                                 }
-                                isPairing = false
-                                pairResult.onSuccess { token ->
-                                    repo.savePairing(code, token)
-                                    isPaired = true
-                                    statusMessage = "Paired! Bearer token stored; syncing policy..."
-                                    PolicySyncWorker.triggerImmediateSync(context)
-                                }.onFailure { err ->
-                                    statusMessage = "Pairing failed: \${err.message}"
-                                }
+                                val req = Request.Builder()
+                                    .url("\$base/api/device/sos")
+                                    .header("Authorization", "Bearer \$token")
+                                    .post(body.toString().toRequestBody("application/json".toMediaType()))
+                                    .build()
+                                runCatching { httpClient.newCall(req).execute().use { } }
                             }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isPairing) "Pairing..." else if (isPaired) "Re-Pair / Sync" else "Pair Device")
-                    }
-
-                    OutlinedButton(
-                        onClick = { permissionLauncher.launch(requiredPermissions) }
-                    ) {
-                        Text("Permissions")
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }) {
-                        Text("1. Grant Usage Access (App Limits)")
-                    }
-                    TextButton(onClick = {
-                        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:\${context.packageName}"))
-                        context.startActivity(intent)
-                    }) {
-                        Text("2. Grant Display Over Other Apps (Lock Overlay)")
-                    }
-                    TextButton(onClick = {
-                        val prepare = VpnService.prepare(context)
-                        if (prepare != null) vpnLauncher.launch(prepare)
-                        else {
-                            context.startService(Intent(context, WebFilterVpnService::class.java))
-                            statusMessage = "Local Web Content Firewall enabled"
                         }
-                    }) {
-                        Text("3. Enable Local Web Content Firewall (VpnService)")
+                        statusBanner = "Emergency SOS sent to parent!"
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Emergency SOS", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            OutlinedButton(
+                onClick = onPrepareVpn,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Enable Local Web Firewall (VpnService)", fontSize = 12.sp)
+            }
+
+            TextButton(
+                onClick = onUnpairedReset,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text("Unbind & Re-run Setup", color = Slate400, fontSize = 12.sp)
+            }
+
+            Text(
+                text = statusBanner,
+                fontSize = 12.sp,
+                color = Slate400,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+        }
+    }
+
+    if (showFixSheet) {
+        Dialog(onDismissRequest = { showFixSheet = false }) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Slate900),
+                border = BorderStroke(1.dp, Slate700),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Fix Permission Issues", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    FixRow(
+                        label = "GPS Location",
+                        granted = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
+                    ) {
+                        onRequestRuntimePermissions(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                    FixRow(
+                        label = "Camera",
+                        granted = hasPerm(Manifest.permission.CAMERA)
+                    ) {
+                        onRequestRuntimePermissions(arrayOf(Manifest.permission.CAMERA))
+                    }
+                    FixRow(
+                        label = "Microphone",
+                        granted = hasPerm(Manifest.permission.RECORD_AUDIO)
+                    ) {
+                        onRequestRuntimePermissions(arrayOf(Manifest.permission.RECORD_AUDIO))
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        FixRow(
+                            label = "Notifications",
+                            granted = hasPerm(Manifest.permission.POST_NOTIFICATIONS)
+                        ) {
+                            onRequestRuntimePermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        }
+                    }
+                    FixRow(
+                        label = "Usage Access",
+                        granted = hasUsageAccess()
+                    ) {
+                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                    FixRow(
+                        label = "Overlay Lock Screen",
+                        granted = Settings.canDrawOverlays(context)
+                    ) {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:\${context.packageName}")
+                            )
+                        )
+                    }
+                    FixRow(
+                        label = "Screen Share (Per-Session)",
+                        granted = false,
+                        buttonText = "Prompt"
+                    ) {
+                        onRequestScreenShare()
+                    }
+                    Button(
+                        onClick = { showFixSheet = false },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Close")
                     }
                 }
             }
         }
+    }
+}
 
-        // Active Policy Summary Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Active Enforced Policy", fontWeight = FontWeight.Bold, color = Color.White)
-                Text("Daily Screen Limit: \${policy.dailyLimitMinutes} minutes", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                Text("Bedtime Schedule: \${policy.bedtimeStart} – \${policy.bedtimeEnd}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                Text("Internet Paused: \${if (policy.isInternetPaused) "YES" else "No"}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                Text(
-                    text = "Last Policy Sync: \${policy.lastSyncTimestamp}",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = Color(0xFF2DD4BF)
-                )
-            }
+@Composable
+private fun FixRow(
+    label: String,
+    granted: Boolean,
+    buttonText: String = if (granted) "Allowed" else "Allow",
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Slate950)
+            .border(1.dp, Slate800, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text(
+                text = if (granted) "Granted" else "Needs Permission",
+                fontSize = 11.sp,
+                color = if (granted) Emerald400 else Amber400
+            )
         }
-
-        // Emergency SOS & Lock Preview
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = {
-                    val intent = Intent(context, DeviceLockedActivity::class.java).apply {
-                        putExtra("REASON", "BEDTIME_ACTIVE")
-                    }
-                    context.startActivity(intent)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B), contentColor = Color.White),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Test Lock Screen")
-            }
-
-            Button(
-                onClick = {
-                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:911"))
-                    context.startActivity(dialIntent)
-                    statusMessage = "Emergency dialer opened"
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48), contentColor = Color.White),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Emergency SOS")
-            }
+        OutlinedButton(onClick = onAction, shape = RoundedCornerShape(10.dp)) {
+            Text(buttonText, fontSize = 11.sp)
         }
-
-        Text(
-            text = statusMessage,
-            fontSize = 12.sp,
-            color = Color(0xFF94A3B8),
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
     }
 }
 `,
@@ -692,17 +1876,13 @@ private fun LockScreenContent(reason: String, onClosePreview: () -> Unit) {
       path: `app/src/main/java/${pkgPath}/filter/WebFilterVpnService.kt`,
       category: 'Kotlin Source',
       language: 'kotlin',
-      description: 'Local Android VpnService scaffold for on-device DNS/domain Web Content Firewall filtering',
+      description: 'Local Android VpnService scaffold for on-device SafeSearch/domain Web Content Firewall filtering',
       content: `package ${safePkg}.filter
 
 import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 
-/**
- * Local-only VpnService used to enforce SafeSearch, category filters, and blocked domains
- * without routing traffic through an external VPN server.
- */
 class WebFilterVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
 
@@ -711,7 +1891,7 @@ class WebFilterVpnService : VpnService() {
             vpnInterface = Builder()
                 .setSession("FamilyGuard Web Filter")
                 .addAddress("10.120.0.2", 32)
-                .addDnsServer("1.1.1.3") // Family-safe DNS resolver
+                .addDnsServer("1.1.1.3")
                 .establish()
         }
         return START_STICKY
@@ -729,7 +1909,7 @@ class WebFilterVpnService : VpnService() {
       path: `app/src/main/java/${pkgPath}/data/PolicyRepository.kt`,
       category: 'Kotlin Source',
       language: 'kotlin',
-      description: 'Local SharedPreferences persistence for pairing credentials, Bearer device token, and synced policies',
+      description: 'Local SharedPreferences storage for child profile metadata, guardian email, Bearer token, and synced policies',
       content: `package ${safePkg}.data
 
 import android.content.Context
@@ -747,6 +1927,15 @@ data class EnforcedPolicy(
     val lastSyncTimestamp: String = "Not synced yet"
 )
 
+data class ChildProfilePrefs(
+    val childName: String = "",
+    val deviceLabel: String = "",
+    val avatarId: String = "grapes",
+    val birthYear: Int? = null,
+    val birthMonth: Int? = null,
+    val guardianEmail: String = ""
+)
+
 class PolicyRepository(context: Context) {
     private val prefs = context.getSharedPreferences("familyguard_policy_store", Context.MODE_PRIVATE)
 
@@ -757,11 +1946,48 @@ class PolicyRepository(context: Context) {
     fun getBaseUrl(defaultUrl: String): String =
         (prefs.getString("dashboard_base_url", null)?.takeIf { it.isNotBlank() } ?: defaultUrl).trimEnd('/')
 
+    fun saveGuardianEmail(email: String) {
+        prefs.edit().putString("guardian_email", email.trim()).apply()
+    }
+
+    fun getGuardianEmail(): String? = prefs.getString("guardian_email", null)?.takeIf { it.isNotBlank() }
+
+    fun saveProfile(profile: ChildProfilePrefs) {
+        prefs.edit()
+            .putString("child_name", profile.childName)
+            .putString("device_label", profile.deviceLabel)
+            .putString("avatar_id", profile.avatarId)
+            .putInt("birth_year", profile.birthYear ?: -1)
+            .putInt("birth_month", profile.birthMonth ?: -1)
+            .putString("guardian_email", profile.guardianEmail)
+            .apply()
+    }
+
+    fun loadProfile(): ChildProfilePrefs {
+        val yr = prefs.getInt("birth_year", -1)
+        val mo = prefs.getInt("birth_month", -1)
+        return ChildProfilePrefs(
+            childName = prefs.getString("child_name", "") ?: "",
+            deviceLabel = prefs.getString("device_label", "") ?: "",
+            avatarId = prefs.getString("avatar_id", "grapes") ?: "grapes",
+            birthYear = if (yr > 0) yr else null,
+            birthMonth = if (mo >= 0) mo else null,
+            guardianEmail = prefs.getString("guardian_email", "") ?: ""
+        )
+    }
+
     fun savePairing(code: String, deviceToken: String) {
         prefs.edit()
             .putString("pairing_code", code)
             .putString("device_token", deviceToken)
             .putBoolean("is_paired", true)
+            .apply()
+    }
+
+    fun clearPairing() {
+        prefs.edit()
+            .remove("device_token")
+            .putBoolean("is_paired", false)
             .apply()
     }
 
@@ -848,7 +2074,6 @@ class FcmPolicyService : FirebaseMessagingService() {
             startActivity(lockIntent)
         }
 
-        // Trigger background verification sync with parent server
         PolicySyncWorker.triggerImmediateSync(applicationContext)
     }
 }
@@ -858,18 +2083,23 @@ class FcmPolicyService : FirebaseMessagingService() {
       path: `app/src/main/java/${pkgPath}/sync/PolicySyncWorker.kt`,
       category: 'Kotlin Source',
       language: 'kotlin',
-      description: 'WorkManager worker authenticating with Bearer token against /api/device/policy, /api/device/heartbeat, and /api/device/commands',
+      description: 'WorkManager worker pushing live GPS, battery, and UsageStats screen time and executing remote commands',
       content: `package ${safePkg}.sync
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.media.RingtoneManager
 import android.os.BatteryManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.*
 import ${safePkg}.BuildConfig
 import ${safePkg}.DeviceLockedActivity
@@ -926,28 +2156,68 @@ class PolicySyncWorker(
             // 2. Pull and execute queued remote control commands
             pollAndExecuteCommands(baseUrl, token, repo)
 
-            // 3. Push real usage + battery heartbeat
-            val batteryManager = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-            val batteryPct = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
-            val todayUsageMinutes = queryTodayScreenTimeMinutes()
-
-            val payload = JSONObject().apply {
-                put("batteryLevel", batteryPct.coerceIn(0, 100))
-                put("isCharging", batteryManager?.isCharging ?: false)
-                put("screenTimeMinutes", todayUsageMinutes)
-                put("policyVersionApplied", appliedVersion)
-            }
-
-            val hbReq = Request.Builder()
-                .url("\$baseUrl/api/device/heartbeat")
-                .header("Authorization", "Bearer \$token")
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(hbReq).execute().use { }
+            // 3. Push real GPS, usage, and battery heartbeat
+            sendHeartbeat(baseUrl, token, appliedVersion)
             Result.success()
         } catch (_: Exception) {
             Result.retry()
+        }
+    }
+
+    private fun sendHeartbeat(baseUrl: String, token: String, appliedVersion: Int) {
+        val batteryManager = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val batteryPct = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+        val todayUsageMinutes = queryTodayScreenTimeMinutes()
+        val lastLoc = queryLastKnownLocation()
+
+        val payload = JSONObject().apply {
+            put("batteryLevel", batteryPct.coerceIn(0, 100))
+            put("isCharging", batteryManager?.isCharging ?: false)
+            put("screenTimeMinutes", todayUsageMinutes)
+            put("policyVersionApplied", appliedVersion)
+            if (lastLoc != null) {
+                put("location", JSONObject().apply {
+                    put("lat", lastLoc.latitude)
+                    put("lng", lastLoc.longitude)
+                    put("accuracyMeters", lastLoc.accuracy.toInt().coerceAtLeast(1))
+                    put("address", String.format("%.4f, %.4f", lastLoc.latitude, lastLoc.longitude))
+                })
+            }
+        }
+
+        val hbReq = Request.Builder()
+            .url("\$baseUrl/api/device/heartbeat")
+            .header("Authorization", "Bearer \$token")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(hbReq).execute().use { }
+    }
+
+    private fun queryLastKnownLocation(): Location? {
+        val hasFine = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
+
+        val lm = applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        @Suppress("MissingPermission")
+        val gps = if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        } else null
+        @Suppress("MissingPermission")
+        val net = if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        } else null
+
+        return when {
+            gps != null && net != null -> if (gps.time >= net.time) gps else net
+            else -> gps ?: net
         }
     }
 
@@ -1021,7 +2291,11 @@ class PolicySyncWorker(
                 repo.savePolicy(current.copy(dailyLimitMinutes = current.dailyLimitMinutes + bonus))
                 "executed" to "Added +\${bonus}m to daily limit"
             }
-            "ping_location" -> "executed" to "Location refresh requested"
+            "ping_location" -> {
+                val loc = queryLastKnownLocation()
+                if (loc != null) "executed" to "GPS reported (±\${loc.accuracy.toInt()}m)"
+                else "executed" to "Ping received (location permission missing)"
+            }
             "force_sync" -> "executed" to "Policy synchronized"
             else -> "failed" to "Unsupported action: \$action"
         }
@@ -1206,7 +2480,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
       path: 'gradle/wrapper/gradle-wrapper.properties',
       category: 'Gradle',
       language: 'properties',
-      description: 'Gradle 8.7 distribution specification for Android Studio and CLI builds',
+      description: 'Gradle 8.7 distribution specification for Android Studio and CI builds',
       content: `distributionBase=GRADLE_USER_HOME
 distributionPath=wrapper/dists
 distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip
@@ -1238,13 +2512,16 @@ echo "APK built successfully: app/build/outputs/apk/debug/app-debug.apk"
       path: '.github/workflows/build-apk.yml',
       category: 'CI / Build',
       language: 'yaml',
-      description: 'GitHub Actions workflow to compile a real installable Android APK in the cloud automatically',
+      description: 'GitHub Actions cloud workflow compiling app-debug.apk and publishing both Action Artifacts and a direct GitHub Release APK download link',
       content: `name: Build FamilyGuard Companion APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -1259,6 +2536,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Accept Android SDK Licenses
         run: yes | "\${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
@@ -1270,19 +2550,29 @@ jobs:
       - name: Compile Debug APK
         run: gradle assembleDebug --stacktrace
 
+      - name: Prepare Release APK File
+        run: cp app/build/outputs/apk/debug/app-debug.apk familyguard-companion-debug.apk
+
       - name: Upload Installable APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: familyguard-companion-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: familyguard-companion-debug.apk
+
+      - name: Publish Direct APK to Latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: FamilyGuard Companion APK (Latest)
+          files: familyguard-companion-debug.apk
 `,
     },
     {
       path: 'README.md',
       category: 'CI / Build',
       language: 'markdown',
-      description: 'Step-by-step instructions to compile the Play-compliant APK locally or via GitHub Actions',
-      content: `# ${safeAppName} — Android Companion App (Google Play Compliant)
+      description: 'Cloud APK build via GitHub Actions and local Android Studio instructions',
+      content: `# ${safeAppName} — Android Child Companion App
 
 Pre-configured for:
 - **Package ID**: \`${safePkg}\`
@@ -1290,21 +2580,21 @@ Pre-configured for:
 - **Dashboard URL**: \`${safeUrl}\`
 - **Target SDK**: Android API ${config.targetSdk} (Min API ${config.minSdk})
 
-## Policy & Play Compliance
-- No rejected SMS, Call Log, Microphone, or broad Media Storage permissions.
-- Uses \`UsageStatsManager\`, \`SYSTEM_ALERT_WINDOW\`, local \`VpnService\` (Web Content Firewall), and a visible foreground sync service (\`dataSync|location\`).
-- Authenticates via \`POST /api/device/pair\` and Bearer tokens for \`GET /api/device/policy\` and \`POST /api/device/heartbeat\`.
+## Included Capabilities
+- **4-Step Guided Onboarding**: Guardian Consent, 6-Digit Binding Code + 3s Guardian Confirmation, Edit Child Profile (Avatar + Age), and Categorized Permissions.
+- **Invite & QR Deep-Linking**: Opens \`familyguard://connect?code=...&guardian=...\` and dashboard HTTPS invite links with pre-filled pairing info.
+- **Transparent Safety Controls**: Live GPS, battery, UsageStats screen time, remote lock overlay (\`DeviceLockedActivity\`), alarm ring, parent notices, camera/mic runtime prompts, per-session screen sharing, and local \`WebFilterVpnService\`.
 
-## Option 1: Build APK in Android Studio (Recommended)
-1. Unzip this archive and open the folder in **Android Studio**.
-2. *(Optional for live FCM push)* Download \`google-services.json\` from your Firebase Console and place it inside \`app/google-services.json\`.
-3. Click **Build > Build Bundle(s) / APK(s) > Build APK(s)** (or run \`gradle assembleDebug\`).
-4. Install \`app/build/outputs/apk/debug/app-debug.apk\` onto the child's Android device.
+## Cloud Build APK with GitHub Actions (Recommended)
+1. Unzip this archive and push the files to a new GitHub repository (branch \`main\`).
+2. Open the repository's **Actions** tab — **Build FamilyGuard Companion APK** runs automatically (~3 minutes).
+3. Download \`familyguard-companion-debug.apk\` from **Releases > Latest** (direct URL: \`https://github.com/<your-user>/<your-repo>/releases/download/latest/familyguard-companion-debug.apk\`) or from the workflow run's **Artifacts**.
+4. Paste that direct Release URL into your FamilyGuard dashboard's **Android APK Builder** so Step 1 of **Bind Device** displays a scannable APK download QR code.
 
-## Option 2: Build APK in the Cloud with GitHub Actions
-1. Push this unzipped folder to a new GitHub repository.
-2. Open the **Actions** tab and run **Build FamilyGuard Companion APK**.
-3. Download the compiled \`familyguard-companion-debug-apk\` artifact and install \`app-debug.apk\` on Android.
+## Local Build in Android Studio
+1. Unzip and open this folder in **Android Studio**.
+2. Click **Build > Build Bundle(s) / APK(s) > Build APK(s)** (or run \`gradle assembleDebug\`).
+3. Install \`app/build/outputs/apk/debug/app-debug.apk\` on the child's Android phone.
 `,
     },
   ];

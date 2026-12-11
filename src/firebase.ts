@@ -64,11 +64,10 @@ export function handleFirestoreError(
 async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+  } catch {
+    // Non-critical connection probe; Firestore client will operate normally online/offline.
   }
 }
 
 void testConnection();
+

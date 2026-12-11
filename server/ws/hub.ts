@@ -22,11 +22,22 @@ export function createHub({
   const alive = new Map<WebSocket, boolean>();
 
   function reject(socket: Duplex, status: string): void {
-    socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
-    socket.destroy();
+    if (socket.writable && !socket.destroyed) {
+      try {
+        socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+      } catch {
+        // ignore broken pipe on closed client socket
+      }
+    }
+    if (!socket.destroyed) {
+      socket.destroy();
+    }
   }
 
   function onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    socket.on('error', () => {
+      if (!socket.destroyed) socket.destroy();
+    });
     let pathname = '/';
     try {
       pathname = new URL(req.url ?? '/', 'http://internal').pathname;
@@ -54,6 +65,7 @@ export function createHub({
         return;
       }
     }
+    if (socket.destroyed) return;
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
     });

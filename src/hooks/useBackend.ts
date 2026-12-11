@@ -143,6 +143,31 @@ export function useBackend(ownerId?: string): BackendState {
       retryTimer = window.setTimeout(connect, delay);
     };
 
+    const closeSocketGracefully = (socket: WebSocket | null): void => {
+      if (!socket) return;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      if (socket.readyState === WebSocket.CONNECTING) {
+        socket.onopen = () => {
+          try {
+            socket.close();
+          } catch {
+            // ignore close error
+          }
+        };
+      } else if (socket.readyState === WebSocket.OPEN) {
+        socket.onopen = null;
+        try {
+          socket.close();
+        } catch {
+          // ignore close error
+        }
+      } else {
+        socket.onopen = null;
+      }
+    };
+
     function connect(): void {
       if (disposed) return;
       setStatus((prev) => (prev === 'online' ? prev : 'connecting'));
@@ -151,6 +176,10 @@ export function useBackend(ownerId?: string): BackendState {
       socketRef.current = socket;
 
       socket.onopen = () => {
+        if (disposed) {
+          closeSocketGracefully(socket);
+          return;
+        }
         retrySeconds = 1;
         setStatus('online');
       };
@@ -167,7 +196,11 @@ export function useBackend(ownerId?: string): BackendState {
         void probe();
         scheduleReconnect();
       };
-      socket.onerror = () => socket.close();
+      socket.onerror = () => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close();
+        }
+      };
     }
 
     const probe = async (): Promise<void> => {
@@ -187,7 +220,13 @@ export function useBackend(ownerId?: string): BackendState {
     const onVisibilityChange = (): void => {
       if (document.visibilityState !== 'visible') return;
       void probe();
-      if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) return;
+      if (
+        socketRef.current &&
+        (socketRef.current.readyState === WebSocket.OPEN ||
+          socketRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
         retryTimer = null;
@@ -196,7 +235,7 @@ export function useBackend(ownerId?: string): BackendState {
     };
 
     void probe();
-    connect();
+    retryTimer = window.setTimeout(connect, 50);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
@@ -204,7 +243,7 @@ export function useBackend(ownerId?: string): BackendState {
       probeRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
-      socketRef.current?.close();
+      closeSocketGracefully(socketRef.current);
       socketRef.current = null;
     };
   }, [ownerId]);

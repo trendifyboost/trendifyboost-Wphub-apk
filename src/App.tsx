@@ -47,7 +47,7 @@ import { EmptyState } from './components/EmptyState';
 import { CompanionDeviceAudit } from './components/CompanionDeviceAudit';
 import { QuickActionsMenu } from './components/QuickActionsMenu';
 import { RemoteControlPanel } from './components/RemoteControlPanel';
-import { AndroidApkBuilder } from './components/AndroidApkBuilder';
+import { AndroidApkBuilder, loadHostedApkUrl } from './components/AndroidApkBuilder';
 import { ParentLoginScreen, type AuthenticatedParent } from './components/ParentLoginScreen';
 import { ChildConnectLinkModal } from './components/ChildConnectLinkModal';
 import { ChildCompanionPortal, loadStoredChildCompanion } from './components/ChildCompanionPortal';
@@ -224,6 +224,7 @@ export default function App() {
   const [isConnectLinkOpen, setIsConnectLinkOpen] = useState(false);
   const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [hostedApkUrl, setHostedApkUrl] = useState<string>(() => loadHostedApkUrl());
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const resetConfirmTimerRef = useRef<number | null>(null);
@@ -1141,9 +1142,7 @@ export default function App() {
   if (!parentAccount) {
     return (
       <ParentLoginScreen
-        publicUrl={publicUrl}
         onAuthenticated={(parent) => setParentAccount(parent)}
-        onEnterChildCode={(code) => setChildMode({ active: true, pairingCode: code })}
       />
     );
   }
@@ -1369,6 +1368,8 @@ export default function App() {
                 <AndroidApkBuilder
                   defaultPairingCode={activeChild.pairingCode || ''}
                   defaultChildName={activeChild.name}
+                  hostedApkUrl={hostedApkUrl}
+                  onHostedApkUrlChange={setHostedApkUrl}
                 />
               )}
 
@@ -1654,6 +1655,8 @@ export default function App() {
                 defaultPairingCode={activeChild?.pairingCode || ''}
                 defaultChildName={activeChild?.name || 'Child Device'}
                 compact
+                hostedApkUrl={hostedApkUrl}
+                onHostedApkUrlChange={setHostedApkUrl}
               />
             </div>
           </div>
@@ -1683,6 +1686,7 @@ export default function App() {
         isPaired={Boolean(activeChild && backend.serverChildren[activeChild.id]?.paired)}
         publicUrl={publicUrl}
         guardianEmail={parentAccount.email || parentAccount.username}
+        hostedApkUrl={hostedApkUrl}
         onRegenerateCode={handleRegeneratePairingCode}
         onUnpairDevice={handleUnpairDevice}
         onCheckBindingStatus={async (childId) => {
