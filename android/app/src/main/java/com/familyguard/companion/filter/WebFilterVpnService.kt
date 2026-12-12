@@ -87,7 +87,6 @@ class WebFilterVpnService : VpnService() {
 
             val ipReply = wrapUdpIpv4Reply(
                 requestPacket = packetBuf,
-                ihl = ihl,
                 udpOffset = udpOffset,
                 dnsPayload = dnsResponse
             )
@@ -158,7 +157,6 @@ class WebFilterVpnService : VpnService() {
 
     private fun wrapUdpIpv4Reply(
         requestPacket: ByteArray,
-        ihl: Int,
         udpOffset: Int,
         dnsPayload: ByteArray
     ): ByteArray {

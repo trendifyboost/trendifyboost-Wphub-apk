@@ -173,10 +173,12 @@ object TelemetryCollector {
             val event = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
-                val isForegroundEvent =
-                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
-                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                            event.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+                val isForegroundEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+                }
                 if (isForegroundEvent && event.timeStamp >= fgTime && !event.packageName.isNullOrBlank()) {
                     fgTime = event.timeStamp
                     fgPkg = event.packageName

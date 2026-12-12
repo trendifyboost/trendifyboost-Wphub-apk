@@ -3538,12 +3538,6 @@ jobs:
       - name: Prepare Release APK File
         run: cp app/build/outputs/apk/debug/app-debug.apk familyguard-companion-debug.apk
 
-      - name: Upload Installable APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: familyguard-companion-debug-apk
-          path: familyguard-companion-debug.apk
-
       - name: Publish Direct APK to Latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -3551,6 +3545,14 @@ jobs:
           name: FamilyGuard Companion APK (Build #\${{ github.run_number }})
           make_latest: true
           files: familyguard-companion-debug.apk
+
+      - name: Upload Installable APK Artifact (Optional)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: familyguard-companion-debug-apk
+          path: familyguard-companion-debug.apk
+          retention-days: 3
 `,
     },
     {

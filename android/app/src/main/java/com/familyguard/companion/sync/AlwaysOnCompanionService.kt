@@ -145,7 +145,7 @@ class AlwaysOnCompanionService : Service() {
 
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
                 backoffMs = 2_000L
                 isSocketConnected = true
                 scope.launch {
@@ -157,21 +157,25 @@ class AlwaysOnCompanionService : Service() {
                 }
             }
 
-            override fun onMessage(ws: WebSocket, text: String) {
+            override fun onMessage(webSocket: WebSocket, text: String) {
                 scope.launch {
                     handleWsMessage(text, baseUrl, token, repo)
                 }
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isSocketConnected = false
-                if (webSocket === ws) webSocket = null
+                if (this@AlwaysOnCompanionService.webSocket === webSocket) {
+                    this@AlwaysOnCompanionService.webSocket = null
+                }
                 scheduleReconnect()
             }
 
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isSocketConnected = false
-                if (webSocket === ws) webSocket = null
+                if (this@AlwaysOnCompanionService.webSocket === webSocket) {
+                    this@AlwaysOnCompanionService.webSocket = null
+                }
                 scheduleReconnect()
             }
         })
