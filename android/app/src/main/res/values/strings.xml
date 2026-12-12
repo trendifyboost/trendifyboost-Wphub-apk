@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">FamilyGuard Companion</string>
+    <string name="device_admin_description">Allows FamilyGuard to lock the screen during bedtime or daily limit enforcement and monitor lock-screen unlock attempts.</string>
+</resources>
