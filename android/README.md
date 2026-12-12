@@ -14,7 +14,7 @@ Pre-configured for:
 ## Cloud Build APK with GitHub Actions (Recommended)
 1. Unzip this archive and push the files to a new GitHub repository (branch `main`).
 2. Open the repository's **Actions** tab — **Build FamilyGuard Companion APK** runs automatically (~3 minutes).
-3. Download `familyguard-companion-debug.apk` from **Releases > Latest** (direct URL: `https://github.com/<your-user>/<your-repo>/releases/download/latest/familyguard-companion-debug.apk`) or from the workflow run's **Artifacts**.
+3. Download `familyguard-companion-debug.apk` from **Releases > Latest** (direct URL: `https://github.com/<your-user>/<your-repo>/releases/latest/download/familyguard-companion-debug.apk`) or from the workflow run's **Artifacts**.
 4. Paste that direct Release URL into your FamilyGuard dashboard's **Android APK Builder** so Step 1 of **Bind Device** displays a scannable APK download QR code.
 
 ## Local Build in Android Studio

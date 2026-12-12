@@ -307,7 +307,7 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
                   setApkUrlDraft(e.target.value);
                   if (apkUrlStatus) setApkUrlStatus(null);
                 }}
-                placeholder="https://github.com/your-org/familyguard-android/releases/download/latest/familyguard-companion-debug.apk"
+                placeholder="https://github.com/your-org/familyguard-android/releases/latest/download/familyguard-companion-debug.apk"
                 className="flex-1 min-w-0 min-h-[44px] sm:min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs font-mono text-teal-200 placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
               />
               <div className="flex items-center gap-2 shrink-0">
