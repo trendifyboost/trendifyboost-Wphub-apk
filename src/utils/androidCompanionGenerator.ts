@@ -238,10 +238,12 @@ dependencies {
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Background sync, notifications, screen-share foreground type, and boot restore -->
+    <!-- Background sync, notifications, battery exemption, screen-share foreground type, and boot restore -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
@@ -293,6 +295,21 @@ dependencies {
             android:turnScreenOn="true"
             android:theme="@style/Theme.FamilyGuardCompanion" />
 
+        <!-- Device Administrator for transparent screen lock & accidental uninstall protection -->
+        <receiver
+            android:name=".admin.FamilyGuardDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Local DNS/Domain Web Content Firewall -->
         <service
             android:name=".filter.WebFilterVpnService"
@@ -342,8 +359,11 @@ dependencies {
       content: `package ${safePkg}
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -354,6 +374,7 @@ import android.net.VpnService
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -383,6 +404,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -391,6 +413,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import ${safePkg}.admin.FamilyGuardDeviceAdminReceiver
 import ${safePkg}.data.ChildProfilePrefs
 import ${safePkg}.data.PolicyRepository
 import ${safePkg}.filter.WebFilterVpnService
@@ -424,6 +449,7 @@ private enum class OnboardingStep {
     CODE,
     PROFILE,
     PERMISSIONS,
+    RELIABILITY,
     COMPLETED
 }
 
@@ -615,14 +641,35 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permRefreshTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permRefreshTick += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val runtimePermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) {
+        permRefreshTick += 1
+    }
+
+    val activityResultRefresher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        permRefreshTick += 1
+    }
 
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         screenSharePromptVerified = (result.resultCode == Activity.RESULT_OK)
+        permRefreshTick += 1
     }
 
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -631,6 +678,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
         if (result.resultCode == Activity.RESULT_OK) {
             context.startService(Intent(context, WebFilterVpnService::class.java))
         }
+        permRefreshTick += 1
     }
 
     fun launchSelectedRuntimePermissions() {
@@ -797,17 +845,18 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
             }
         }
 
-        // 4-Step Progress Bar
+        // 5-Step Progress Bar
         val stepItems = listOf(
             OnboardingStep.CONSENT to "1. Consent",
             OnboardingStep.CODE to "2. Bind",
             OnboardingStep.PROFILE to "3. Profile",
-            OnboardingStep.PERMISSIONS to "4. Access"
+            OnboardingStep.PERMISSIONS to "4. Access",
+            OnboardingStep.RELIABILITY to "5. Keep Active"
         )
         val currentIdx = stepItems.indexOfFirst { it.first == currentStep }.coerceAtLeast(0)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             stepItems.forEachIndexed { idx, (_, label) ->
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -826,7 +875,8 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                     )
                     Text(
                         text = label,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
+                        maxLines = 1,
                         fontWeight = if (idx == currentIdx) FontWeight.Bold else FontWeight.Medium,
                         color = if (idx <= currentIdx) Color.White else Slate400
                     )
@@ -1165,6 +1215,18 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                 }
 
                 OnboardingStep.PERMISSIONS -> {
+                    val usageGranted = remember(permRefreshTick) { hasUsageAccess(context) }
+                    val overlayGranted = remember(permRefreshTick) { Settings.canDrawOverlays(context) }
+                    val camGranted = remember(permRefreshTick) {
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    }
+                    val micGranted = remember(permRefreshTick) {
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    }
+                    val locGranted = remember(permRefreshTick) {
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Slate900),
                         border = BorderStroke(1.dp, Slate800),
@@ -1182,30 +1244,14 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                 color = Color.White
                             )
                             Text(
-                                text = "Enable transparent safety features below. Standard Android prompts confirm each grant.",
+                                text = "To ensure FamilyGuard works properly, grant the categories below. Standard Android dialogs confirm each access.",
                                 fontSize = 12.sp,
                                 color = Slate400
                             )
 
-                            if (!enrollError.isNullOrBlank()) {
-                                Surface(
-                                    color = Rose500.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Rose500.copy(alpha = 0.4f)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = enrollError!!,
-                                        color = Color(0xFFFDA4AF),
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
-                            }
-
                             PermissionToggleCard(
-                                title = "Usage Limits & Remote Control",
-                                subtitle = "Screen time limits, bedtime lock, alarm & internet pause",
+                                title = "Usage Limits & Remote Lock",
+                                subtitle = "Usage Access (\${if (usageGranted) "Allowed" else "Tap below"}) & Display Over Other Apps (\${if (overlayGranted) "Allowed" else "Tap below"})",
                                 checked = allowTelemetry && allowRemoteControl,
                                 onCheckedChange = {
                                     allowTelemetry = it
@@ -1214,15 +1260,17 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
-                                    onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                                    onClick = {
+                                        activityResultRefresher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                    },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Usage Access", fontSize = 11.sp)
+                                    Text(if (usageGranted) "Usage OK" else "Usage Access", fontSize = 11.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        context.startActivity(
+                                        activityResultRefresher.launch(
                                             Intent(
                                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                                 Uri.parse("package:\${context.packageName}")
@@ -1232,33 +1280,22 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Overlay Lock", fontSize = 11.sp)
+                                    Text(if (overlayGranted) "Overlay OK" else "Overlay Lock", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        activityResultRefresher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Accessibility", fontSize = 11.sp)
                                 }
                             }
 
                             PermissionToggleCard(
-                                title = "Location & Parent Notices",
-                                subtitle = "Live GPS safe zones, battery status & high-priority alerts",
-                                checked = allowLocation && allowNotifications,
-                                onCheckedChange = {
-                                    allowLocation = it
-                                    allowNotifications = it
-                                }
-                            )
-
-                            PermissionToggleCard(
-                                title = "Camera & Microphone",
-                                subtitle = "Disclosed check-ins with visible Android indicator",
-                                checked = allowCamera && allowMicrophone,
-                                onCheckedChange = {
-                                    allowCamera = it
-                                    allowMicrophone = it
-                                }
-                            )
-
-                            PermissionToggleCard(
-                                title = "Screen Sharing (Per-Session)",
-                                subtitle = "Always asks Android system MediaProjection consent",
+                                title = "Screen Mirroring (Per-Session)",
+                                subtitle = "Always prompts via Android MediaProjection before casting",
                                 checked = allowScreenShare,
                                 onCheckedChange = { allowScreenShare = it }
                             )
@@ -1281,21 +1318,49 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                 }
                             }
 
-                            OutlinedButton(
-                                onClick = {
-                                    val prepare = VpnService.prepare(context)
-                                    if (prepare != null) vpnLauncher.launch(prepare)
-                                    else context.startService(Intent(context, WebFilterVpnService::class.java))
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Optional: Enable Local Web Content Firewall", fontSize = 12.sp)
+                            PermissionToggleCard(
+                                title = "Camera & Microphone",
+                                subtitle = "Camera: \${if (camGranted) "Allowed" else "Prompt"} · Mic: \${if (micGranted) "Allowed" else "Prompt"} (shows OS indicator)",
+                                checked = allowCamera && allowMicrophone,
+                                onCheckedChange = {
+                                    allowCamera = it
+                                    allowMicrophone = it
+                                }
+                            )
+
+                            PermissionToggleCard(
+                                title = "Location & Parent Notices",
+                                subtitle = "GPS: \${if (locGranted) "Allowed" else "Prompt"} · High-priority parent alerts",
+                                checked = allowLocation && allowNotifications,
+                                onCheckedChange = {
+                                    allowLocation = it
+                                    allowNotifications = it
+                                }
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { launchSelectedRuntimePermissions() },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Prompt Selected Permissions", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val prepare = VpnService.prepare(context)
+                                        if (prepare != null) vpnLauncher.launch(prepare)
+                                        else context.startService(Intent(context, WebFilterVpnService::class.java))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Web Firewall (VPN)", fontSize = 11.sp)
+                                }
                             }
 
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
-                                    enabled = !pairingBusy,
                                     onClick = { currentStep = OnboardingStep.PROFILE },
                                     modifier = Modifier.height(48.dp),
                                     shape = RoundedCornerShape(12.dp)
@@ -1303,7 +1368,127 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     Text("Back")
                                 }
                                 Button(
-                                    enabled = !pairingBusy && allowTelemetry && allowRemoteControl,
+                                    enabled = allowTelemetry && allowRemoteControl,
+                                    onClick = { currentStep = OnboardingStep.RELIABILITY },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Continue", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OnboardingStep.RELIABILITY -> {
+                    val adminActive = remember(permRefreshTick) { isDeviceAdminActive(context) }
+                    val batteryIgnored = remember(permRefreshTick) { isIgnoringBatteryOptimizations(context) }
+                    val powerSaveOn = remember(permRefreshTick) { isPowerSaveMode(context) }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Slate900),
+                        border = BorderStroke(1.dp, Slate800),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "You've completed basic settings",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Just one more step to go — grant background reliability permissions so FamilyGuard syncs uninterruptedly.",
+                                fontSize = 12.sp,
+                                color = Slate400,
+                                lineHeight = 17.sp
+                            )
+
+                            if (!enrollError.isNullOrBlank()) {
+                                Surface(
+                                    color = Rose500.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Rose500.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = enrollError!!,
+                                        color = Color(0xFFFDA4AF),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+
+                            PermissionToggleCard(
+                                title = "Device Admin Permission",
+                                subtitle = "Enables parent lock enforcement & prevents accidental uninstall",
+                                checked = adminActive,
+                                onCheckedChange = {
+                                    if (!adminActive) {
+                                        val adminIntent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                            putExtra(
+                                                DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                                ComponentName(context, FamilyGuardDeviceAdminReceiver::class.java)
+                                            )
+                                            putExtra(
+                                                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                                "Allows FamilyGuard to lock the screen during parent-set schedules."
+                                            )
+                                        }
+                                        activityResultRefresher.launch(adminIntent)
+                                    } else {
+                                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                                        dpm?.removeActiveAdmin(ComponentName(context, FamilyGuardDeviceAdminReceiver::class.java))
+                                        permRefreshTick += 1
+                                    }
+                                }
+                            )
+
+                            PermissionToggleCard(
+                                title = "Ignore Battery Optimization",
+                                subtitle = "Keeps parent policy sync responsive when screen is off",
+                                checked = batteryIgnored,
+                                onCheckedChange = {
+                                    openBatteryOptimizationSettings(context, activityResultRefresher::launch)
+                                }
+                            )
+
+                            ReliabilitySettingsRow(
+                                title = "Allow auto-start",
+                                subtitle = "Recommended on MIUI, OPPO, Vivo & Samsung devices",
+                                buttonLabel = "Settings",
+                                onClick = {
+                                    openAutoStartSettings(context, activityResultRefresher::launch)
+                                }
+                            )
+
+                            ReliabilitySettingsRow(
+                                title = "Disable power-saving mode",
+                                subtitle = if (powerSaveOn) "Battery Saver is currently ON" else "Battery Saver is currently OFF",
+                                buttonLabel = "Settings",
+                                onClick = {
+                                    openPowerSaverSettings(context, activityResultRefresher::launch)
+                                }
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    enabled = !pairingBusy,
+                                    onClick = { currentStep = OnboardingStep.PERMISSIONS },
+                                    modifier = Modifier.height(48.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Back")
+                                }
+                                Button(
+                                    enabled = !pairingBusy,
                                     onClick = { completeBinding() },
                                     modifier = Modifier
                                         .weight(1f)
@@ -1311,7 +1496,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Text(
-                                        if (pairingBusy) "Binding..." else "Complete Setup & Connect",
+                                        if (pairingBusy) "Binding..." else "Done",
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -1477,17 +1662,6 @@ private fun ConnectedCompanionScreen(
 
     fun hasPerm(perm: String): Boolean =
         ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
-
-    fun hasUsageAccess(): Boolean {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-        }
-        return mode == AppOpsManager.MODE_ALLOWED
-    }
 
     Column(
         modifier = Modifier
@@ -1679,6 +1853,10 @@ private fun ConnectedCompanionScreen(
     }
 
     if (showFixSheet) {
+        val adminOk = isDeviceAdminActive(context)
+        val batteryOk = isIgnoringBatteryOptimizations(context)
+        val usageOk = hasUsageAccess(context)
+
         Dialog(onDismissRequest = { showFixSheet = false }) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Slate900),
@@ -1686,8 +1864,38 @@ private fun ConnectedCompanionScreen(
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text("Fix Permission Issues", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    FixRow(
+                        label = "Device Admin Lock",
+                        granted = adminOk
+                    ) {
+                        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                            putExtra(
+                                DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                ComponentName(context, FamilyGuardDeviceAdminReceiver::class.java)
+                            )
+                        }
+                        context.startActivity(intent)
+                    }
+                    FixRow(
+                        label = "Ignore Battery Optimization",
+                        granted = batteryOk
+                    ) {
+                        openBatteryOptimizationSettings(context) { context.startActivity(it) }
+                    }
+                    FixRow(
+                        label = "Background Auto-Start",
+                        granted = false,
+                        buttonText = "Settings"
+                    ) {
+                        openAutoStartSettings(context) { context.startActivity(it) }
+                    }
                     FixRow(
                         label = "GPS Location",
                         granted = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -1721,7 +1929,7 @@ private fun ConnectedCompanionScreen(
                     }
                     FixRow(
                         label = "Usage Access",
-                        granted = hasUsageAccess()
+                        granted = usageOk
                     ) {
                         context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                     }
@@ -1753,6 +1961,103 @@ private fun ConnectedCompanionScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReliabilitySettingsRow(
+    title: String,
+    subtitle: String,
+    buttonLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Slate950)
+            .border(1.dp, Slate800, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = subtitle, fontSize = 11.sp, color = Slate400, lineHeight = 15.sp)
+        }
+        OutlinedButton(onClick = onClick, shape = RoundedCornerShape(10.dp)) {
+            Text(buttonLabel, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun hasUsageAccess(context: Context): Boolean {
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+    } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+    }
+    return mode == AppOpsManager.MODE_ALLOWED
+}
+
+private fun isDeviceAdminActive(context: Context): Boolean {
+    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+    return dpm.isAdminActive(ComponentName(context, FamilyGuardDeviceAdminReceiver::class.java))
+}
+
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+private fun isPowerSaveMode(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isPowerSaveMode
+}
+
+@SuppressLint("BatteryLife")
+private fun openBatteryOptimizationSettings(context: Context, launcher: (Intent) -> Unit) {
+    val direct = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:\${context.packageName}")
+    )
+    runCatching { launcher(direct) }.onFailure {
+        runCatching { launcher(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+}
+
+private fun openAutoStartSettings(context: Context, launcher: (Intent) -> Unit) {
+    val candidates = listOf(
+        Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+        Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+        Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
+        Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"))
+    )
+    for (candidate in candidates) {
+        if (candidate.resolveActivity(context.packageManager) != null) {
+            if (runCatching { launcher(candidate) }.isSuccess) return
+        }
+    }
+    launcher(
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:\${context.packageName}")
+        )
+    )
+}
+
+private fun openPowerSaverSettings(context: Context, launcher: (Intent) -> Unit) {
+    val candidates = listOf(
+        Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS),
+        Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    for (candidate in candidates) {
+        if (runCatching { launcher(candidate) }.isSuccess) return
     }
 }
 
@@ -2089,7 +2394,9 @@ class FcmPolicyService : FirebaseMessagingService() {
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
 import android.app.usage.UsageStatsManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -2103,6 +2410,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.*
 import ${safePkg}.BuildConfig
 import ${safePkg}.DeviceLockedActivity
+import ${safePkg}.admin.FamilyGuardDeviceAdminReceiver
 import ${safePkg}.data.PolicyRepository
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -2255,6 +2563,11 @@ class PolicySyncWorker(
         return when (action) {
             "lock_screen" -> {
                 repo.savePolicy(current.copy(isBedtimeActive = true))
+                val dpm = applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                val admin = ComponentName(applicationContext, FamilyGuardDeviceAdminReceiver::class.java)
+                if (dpm != null && dpm.isAdminActive(admin)) {
+                    runCatching { dpm.lockNow() }
+                }
                 val intent = Intent(applicationContext, DeviceLockedActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     putExtra("REASON", "REMOTE_LOCK")
@@ -2399,12 +2712,45 @@ class BootCompletedReceiver : BroadcastReceiver() {
 `,
     },
     {
+      path: `app/src/main/java/${pkgPath}/admin/FamilyGuardDeviceAdminReceiver.kt`,
+      category: 'Kotlin Source',
+      language: 'kotlin',
+      description: 'DeviceAdminReceiver enabling parent screen lock enforcement and accidental uninstall protection',
+      content: `package ${safePkg}.admin
+
+import android.app.admin.DeviceAdminReceiver
+import android.content.Context
+import android.content.Intent
+
+class FamilyGuardDeviceAdminReceiver : DeviceAdminReceiver() {
+    override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
+        return "Deactivating FamilyGuard Device Admin will pause remote screen lock protection."
+    }
+}
+`,
+    },
+    {
+      path: 'app/src/main/res/xml/device_admin.xml',
+      category: 'Manifest & XML',
+      language: 'xml',
+      description: 'Device Administration security policies (screen lock & failed login monitoring)',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+        <watch-login />
+    </uses-policies>
+</device-admin>
+`,
+    },
+    {
       path: 'app/src/main/res/values/strings.xml',
       category: 'Manifest & XML',
       language: 'xml',
-      description: 'Application display name resource',
+      description: 'Application display name and Device Admin disclosure strings',
       content: `<resources>
     <string name="app_name">${safeAppName}</string>
+    <string name="device_admin_description">Allows FamilyGuard to lock the screen during bedtime or daily limit enforcement and monitor lock-screen unlock attempts.</string>
 </resources>
 `,
     },
@@ -2581,9 +2927,9 @@ Pre-configured for:
 - **Target SDK**: Android API ${config.targetSdk} (Min API ${config.minSdk})
 
 ## Included Capabilities
-- **4-Step Guided Onboarding**: Guardian Consent, 6-Digit Binding Code + 3s Guardian Confirmation, Edit Child Profile (Avatar + Age), and Categorized Permissions.
+- **5-Step Guided Onboarding**: Guardian Consent, 6-Digit Binding Code + 3s Guardian Confirmation, Edit Child Profile (Avatar + Age), Categorized Permissions, and Background Reliability (Device Admin, Ignore Battery Optimization, Auto-Start & Power-Saving Settings).
 - **Invite & QR Deep-Linking**: Opens \`familyguard://connect?code=...&guardian=...\` and dashboard HTTPS invite links with pre-filled pairing info.
-- **Transparent Safety Controls**: Live GPS, battery, UsageStats screen time, remote lock overlay (\`DeviceLockedActivity\`), alarm ring, parent notices, camera/mic runtime prompts, per-session screen sharing, and local \`WebFilterVpnService\`.
+- **Transparent Safety Controls**: Live GPS, battery, UsageStats screen time, Device Admin + overlay lock (\`DeviceLockedActivity\`), alarm ring, parent notices, camera/mic runtime prompts, per-session screen sharing, and local \`WebFilterVpnService\`.
 
 ## Cloud Build APK with GitHub Actions (Recommended)
 1. Unzip this archive and push the files to a new GitHub repository (branch \`main\`).

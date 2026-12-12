@@ -154,32 +154,45 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         isRuntime: true,
       },
       {
+        id: 'device_admin_reliability',
+        categoryName: 'Device Admin & Background Reliability',
+        icon: 'Lock',
+        permissions: [
+          'android.permission.BIND_DEVICE_ADMIN',
+          'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+          'android.permission.WAKE_LOCK',
+        ],
+        status: baseStatus,
+        syncHealthPercent: baseHealth,
+        lastSyncTime: syncLabel,
+        description:
+          'Activates Device Administrator screen-lock enforcement, battery optimization exemption, OEM auto-start readiness, and power-saving check.',
+        isRuntime: true,
+      },
+      {
         id: 'pairing_contacts',
         categoryName: 'Camera & QR Pairing Check-In',
         icon: 'Camera',
-        permissions: ['android.permission.CAMERA', 'android.permission.READ_CONTACTS'],
+        permissions: ['android.permission.CAMERA'],
         hardwareFeature: 'android.hardware.camera',
         status: child.isOnline ? 'granted' : 'pending',
         syncHealthPercent: child.isOnline ? 90 : 0,
         lastSyncTime: syncLabel,
         description:
-          'Disclosed camera access for QR pairing handshake and consented safety check-ins (visible OS camera indicator always active) plus read-only SOS contacts.',
+          'Disclosed camera access for QR pairing handshake and consented safety check-ins (visible OS camera indicator always active).',
         isRuntime: true,
       },
       {
         id: 'microphone',
         categoryName: 'Microphone (Disclosed Voice Check-In)',
         icon: 'Mic',
-        permissions: [
-          'android.permission.RECORD_AUDIO',
-          'android.permission.FOREGROUND_SERVICE_MICROPHONE',
-        ],
+        permissions: ['android.permission.RECORD_AUDIO'],
         hardwareFeature: 'android.hardware.microphone',
         status: 'pending',
         syncHealthPercent: 0,
         lastSyncTime: 'Requires per-session consent',
         description:
-          'Optional foreground microphone permission for disclosed parent-child safety check-ins. Android displays the system microphone indicator whenever active.',
+          'Optional runtime microphone permission for disclosed parent-child safety check-ins. Android displays the system microphone indicator whenever active.',
         isRuntime: true,
       },
       {

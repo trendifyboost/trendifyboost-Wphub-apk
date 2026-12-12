@@ -94,7 +94,7 @@ interface GeoSnapshot {
   updatedAt: string;
 }
 
-type WizardStep = 'consent' | 'code' | 'profile' | 'permissions';
+type WizardStep = 'consent' | 'code' | 'profile' | 'permissions' | 'reliability';
 
 interface AvatarPreset {
   id: string;
@@ -836,7 +836,8 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
       { id: 'consent', num: 1, label: 'Consent' },
       { id: 'code', num: 2, label: 'Bind' },
       { id: 'profile', num: 3, label: 'Profile' },
-      { id: 'permissions', num: 4, label: 'Permissions' },
+      { id: 'permissions', num: 4, label: 'Access' },
+      { id: 'reliability', num: 5, label: 'Keep Active' },
     ];
     const activeIdx = steps.findIndex((s) => s.id === wizardStep);
     const displayGuardian = guardianEmail || 'your parent account';
@@ -867,7 +868,7 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
           </div>
 
           {/* Stepper Bar */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
             {steps.map((step, idx) => {
               const isDone = idx < activeIdx;
               const isCurrent = idx === activeIdx;
@@ -1376,8 +1377,100 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  disabled={enrolling}
                   onClick={() => setWizardStep('profile')}
+                  className="min-h-[48px] px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-700 transition-colors"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={!allowPermanentAccess || !allowTelemetry}
+                  onClick={() => {
+                    setEnrollError(null);
+                    setWizardStep('reliability');
+                  }}
+                  className="flex-1 min-h-[48px] px-4 py-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all"
+                >
+                  <span>Continue</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 5: BACKGROUND RELIABILITY & ANDROID SETTINGS */}
+          {wizardStep === 'reliability' && (
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
+              <div className="space-y-1.5">
+                <h2 className="text-xl font-bold text-white">You&apos;ve completed basic settings</h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Just one more step to go — enable these Android reliability settings in the
+                  Companion APK so protection stays active without OS interruption.
+                </p>
+              </div>
+
+              {enrollError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{enrollError}</span>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white">Device Admin Permission</div>
+                    <p className="text-[11px] text-slate-400">
+                      Enables parent screen-lock enforcement &amp; prevents accidental uninstall (APK).
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-emerald-400 shrink-0">
+                    Included in APK
+                  </span>
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white">Ignore Battery Optimization</div>
+                    <p className="text-[11px] text-slate-400">
+                      Exempts FamilyGuard from Android Doze so alerts &amp; locks deliver fast.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-teal-400 shrink-0">
+                    APK Prompt
+                  </span>
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white">Allow Auto-Start</div>
+                    <p className="text-[11px] text-slate-400">
+                      Keep enabled in MIUI / OPPO / Vivo / Samsung Settings after reboot.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-slate-300 shrink-0">
+                    Settings
+                  </span>
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white">Disable Power-Saving Mode</div>
+                    <p className="text-[11px] text-slate-400">
+                      Prevents battery saver from throttling background GPS &amp; policy heartbeats.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-slate-300 shrink-0">
+                    Settings
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={enrolling}
+                  onClick={() => setWizardStep('permissions')}
                   className="min-h-[48px] px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-semibold text-sm border border-slate-700 transition-colors"
                 >
                   Back
@@ -1389,7 +1482,7 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
                   className="flex-1 min-h-[48px] px-4 py-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all"
                 >
                   <CheckCircle2 className="w-5 h-5" />
-                  <span>{enrolling ? 'Requesting & Binding...' : 'Complete Setup & Connect'}</span>
+                  <span>{enrolling ? 'Requesting & Binding...' : 'Done & Connect'}</span>
                 </button>
               </div>
             </div>

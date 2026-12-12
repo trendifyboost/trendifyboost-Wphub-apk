@@ -11,27 +11,29 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- Camera: QR pairing handshake only -->
+    <!-- Camera & Microphone: QR pairing and disclosed check-ins (visible OS indicator) -->
     <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Contacts: trusted emergency contacts (read-only) -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Screen-time enforcement (user grants Usage Access + Display over other apps) -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Foreground sync service (dataSync + location), notifications, connectivity -->
+    <!-- Foreground sync service, battery reliability, media projection, and boot restore -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
@@ -62,6 +64,21 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:theme="@style/Theme.FamilyGuardCompanion" />
+
+        <!-- Device Administrator for transparent screen lock & accidental uninstall protection -->
+        <receiver
+            android:name=".admin.FamilyGuardDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Persistent visible Foreground Service for policy sync & geofences -->
         <service

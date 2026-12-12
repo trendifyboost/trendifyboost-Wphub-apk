@@ -417,9 +417,9 @@ export const AndroidApkBuilder: React.FC<AndroidApkBuilderProps> = ({
         <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
           <Smartphone className="w-4 h-4 text-teal-400 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold text-white">4-Step Compose Onboarding &amp; Lock UI</p>
+            <p className="font-bold text-white">5-Step Compose Onboarding &amp; Lock UI</p>
             <p className="text-slate-400 text-[11px] mt-0.5 leading-relaxed">
-              Guardian consent, 3s confirmation dialog, avatar &amp; age editor, permissions walkthrough, Bedtime Lock &amp; 911 SOS.
+              Guardian consent, 3s prompt, profile, categorized permissions, Device Admin &amp; battery/auto-start reliability, Bedtime Lock &amp; 911 SOS.
             </p>
           </div>
         </div>
