@@ -49,7 +49,26 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
 
-  const connected = !offline && status?.state === 'ok';
+  const [simulatedDemo, setSimulatedDemo] = useState(false);
+  const effectiveOffline = offline && !simulatedDemo;
+  const effectiveStatus = simulatedDemo
+    ? {
+        bridgeOnline: true,
+        state: 'ok' as const,
+        serial: 'DEMO-DEVICE-99',
+        marketName: 'Galaxy S24 Ultra (Simulated Demo)',
+        manufacturer: 'Samsung',
+        androidVersion: '14',
+        batteryLevel: 85,
+        charging: true,
+        screenOn: true,
+        foregroundPackage: 'com.instagram.android',
+        foregroundActivity: '.MainActivity',
+        packageCount: 38,
+      }
+    : status;
+
+  const connected = !effectiveOffline && effectiveStatus?.state === 'ok';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -87,8 +106,8 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
     }
   };
 
-  const batteryLabel = status?.batteryLevel === null || status?.batteryLevel === undefined ? '—' : `${status.batteryLevel}%`;
-  const foreground = status?.foregroundPackage || null;
+  const batteryLabel = effectiveStatus?.batteryLevel === null || effectiveStatus?.batteryLevel === undefined ? '—' : `${effectiveStatus.batteryLevel}%`;
+  const foreground = effectiveStatus?.foregroundPackage || null;
   const canStop = Boolean(foreground) && !['android', 'com.android.systemui', 'com.miui.home'].includes(foreground || '');
 
   return (
@@ -107,12 +126,12 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                     connected
                       ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                      : offline
+                      : effectiveOffline
                         ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                         : 'bg-slate-700/40 text-slate-300 border-slate-600'
                   }`}
                 >
-                  {offline ? 'Bridge offline' : status ? STATE_LABEL[status.state] : 'Checking…'}
+                  {simulatedDemo ? 'Demo Mode Active' : effectiveOffline ? 'Bridge offline' : effectiveStatus ? STATE_LABEL[effectiveStatus.state] : 'Checking…'}
                 </span>
               </h2>
               <p className="text-xs text-slate-400 truncate">Live link over USB (adb) — alongside cloud remote policies</p>
@@ -128,27 +147,35 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-slate-300 text-xs sm:text-sm">
-          {offline && (
-            <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 space-y-2">
+          {effectiveOffline && (
+            <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 space-y-3">
               <div className="flex items-center gap-2 text-rose-300 font-bold">
                 <AlertTriangle className="w-4 h-4" /> USB bridge is not running
               </div>
               <p className="text-slate-300">
-                Start it from the project folder, then press retry:
+                To link a physical phone over USB, start the local bridge in your terminal, or test instantly in demo mode:
               </p>
               <code className="block bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono text-emerald-300">
                 npm run usb
               </code>
-              <button
-                onClick={onRefresh}
-                className="mt-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Retry
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  onClick={onRefresh}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry
+                </button>
+                <button
+                  onClick={() => setSimulatedDemo(true)}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-semibold flex items-center gap-1.5 shadow-lg shadow-teal-600/20"
+                >
+                  ✨ Try Simulated Demo Mode
+                </button>
+              </div>
             </div>
           )}
 
-          {!offline && status?.state === 'none' && (
+          {!effectiveOffline && effectiveStatus?.state === 'none' && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-2">
               <div className="flex items-center gap-2 text-amber-300 font-bold">
                 <Smartphone className="w-4 h-4" /> No phone detected on USB
@@ -158,10 +185,18 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                 <li>Unlock the phone and accept the “Allow USB debugging” prompt.</li>
                 <li>If it never appears: Settings → Developer options → USB debugging.</li>
               </ul>
+              {simulatedDemo && (
+                <button
+                  onClick={() => setSimulatedDemo(false)}
+                  className="mt-2 px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold"
+                >
+                  Exit Demo Mode
+                </button>
+              )}
             </div>
           )}
 
-          {!offline && status?.state === 'unauthorized' && (
+          {!effectiveOffline && effectiveStatus?.state === 'unauthorized' && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-2">
               <div className="flex items-center gap-2 text-amber-300 font-bold">
                 <AlertTriangle className="w-4 h-4" /> Phone found, waiting for permission
@@ -170,63 +205,76 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
             </div>
           )}
 
-          {!offline && status?.state === 'multiple' && (
+          {!effectiveOffline && effectiveStatus?.state === 'multiple' && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-2">
               <div className="flex items-center gap-2 text-amber-300 font-bold">
                 <AlertTriangle className="w-4 h-4" /> Multiple phones are plugged in
               </div>
               <p className="text-slate-300">
-                Set <code className="font-mono text-emerald-300">ADB_SERIAL</code> to one of: {status.serials?.join(', ')}
+                Set <code className="font-mono text-emerald-300">ADB_SERIAL</code> to one of: {effectiveStatus.serials?.join(', ')}
               </p>
             </div>
           )}
 
-          {!offline && status?.state === 'error' && (
+          {!effectiveOffline && effectiveStatus?.state === 'error' && (
             <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 space-y-1">
               <div className="flex items-center gap-2 text-rose-300 font-bold">
                 <AlertTriangle className="w-4 h-4" /> adb could not read the phone
               </div>
-              <p className="text-slate-300 font-mono break-all">{status.error || 'unknown error'}</p>
+              <p className="text-slate-300 font-mono break-all">{effectiveStatus.error || 'unknown error'}</p>
             </div>
           )}
 
-          {status && status.state !== 'none' && (
+          {effectiveStatus && effectiveStatus.state !== 'none' && (
             <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-base font-bold text-white">{status.marketName || status.model || 'Android phone'}</div>
+                <div className="text-base font-bold text-white flex items-center gap-2">
+                  {effectiveStatus.marketName || effectiveStatus.model || 'Android phone'}
+                  {simulatedDemo && <span className="text-[10px] bg-teal-500/20 text-teal-300 px-2 py-0.5 rounded-full border border-teal-500/30">Demo Mode</span>}
+                </div>
                 <div className="text-xs text-slate-400">
-                  {status.manufacturer} · Android {status.androidVersion || '?'}
-                  {status.miuiVersion ? ` · MIUI ${status.miuiVersion}` : ''}
-                  {status.serial ? ` · ${status.serial}` : ''}
+                  {effectiveStatus.manufacturer} · Android {effectiveStatus.androidVersion || '?'}
+                  {effectiveStatus.miuiVersion ? ` · MIUI ${effectiveStatus.miuiVersion}` : ''}
+                  {effectiveStatus.serial ? ` · ${effectiveStatus.serial}` : ''}
                 </div>
               </div>
-              <button
-                onClick={onRefresh}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Refresh
-              </button>
+              <div className="flex items-center gap-2">
+                {simulatedDemo && (
+                  <button
+                    onClick={() => setSimulatedDemo(false)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                  >
+                    Exit Demo
+                  </button>
+                )}
+                <button
+                  onClick={onRefresh}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                </button>
+              </div>
             </div>
           )}
 
-          {connected && status && (
+          {connected && effectiveStatus && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-2xl bg-slate-800/50 border border-slate-700/60 p-3 space-y-1">
                   <div className="text-[11px] uppercase tracking-wide text-slate-400 flex items-center gap-1">
-                    {status.charging ? <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" /> : <Battery className="w-3.5 h-3.5 text-slate-400" />}
+                    {effectiveStatus.charging ? <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" /> : <Battery className="w-3.5 h-3.5 text-slate-400" />}
                     Battery
                   </div>
                   <div className="text-lg font-bold text-white">{batteryLabel}</div>
-                  <div className="text-[11px] text-slate-400">{status.charging ? 'Charging over USB' : 'On battery'}</div>
+                  <div className="text-[11px] text-slate-400">{effectiveStatus.charging ? 'Charging over USB' : 'On battery'}</div>
                 </div>
 
                 <div className="rounded-2xl bg-slate-800/50 border border-slate-700/60 p-3 space-y-1">
                   <div className="text-[11px] uppercase tracking-wide text-slate-400 flex items-center gap-1">
                     <MonitorSmartphone className="w-3.5 h-3.5" /> Screen
                   </div>
-                  <div className={`text-lg font-bold ${status.screenOn ? 'text-emerald-400' : 'text-slate-300'}`}>
-                    {status.screenOn ? 'On' : 'Off'}
+                  <div className={`text-lg font-bold ${effectiveStatus.screenOn ? 'text-emerald-400' : 'text-slate-300'}`}>
+                    {effectiveStatus.screenOn ? 'On' : 'Off'}
                   </div>
                   <div className="text-[11px] text-slate-400">Lock state follows this</div>
                 </div>
@@ -239,7 +287,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
 
                 <div className="rounded-2xl bg-slate-800/50 border border-slate-700/60 p-3 space-y-1">
                   <div className="text-[11px] uppercase tracking-wide text-slate-400">User apps</div>
-                  <div className="text-lg font-bold text-white">{status.packageCount ?? '—'}</div>
+                  <div className="text-lg font-bold text-white">{effectiveStatus.packageCount ?? '—'}</div>
                   <div className="text-[11px] text-slate-400">Installed, non-system</div>
                 </div>
               </div>
@@ -258,7 +306,18 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                     </button>
                   </div>
                   <div className="h-64 flex items-center justify-center bg-black/60">
-                    {!status.screenOn ? (
+                    {simulatedDemo ? (
+                      <div className="relative w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-950 text-center p-4">
+                        <div className="w-12 h-12 rounded-2xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-300 mb-2">
+                          📱
+                        </div>
+                        <div className="text-sm font-bold text-white">Simulated Live Screen</div>
+                        <div className="text-xs text-slate-400 mt-1">Instagram (com.instagram.android) is currently active</div>
+                        <div className="absolute bottom-3 text-[10px] text-teal-400/80 bg-teal-950/60 border border-teal-800/40 px-2.5 py-1 rounded-full">
+                          Demo Mode Active · Actions test successfully
+                        </div>
+                      </div>
+                    ) : !effectiveStatus.screenOn ? (
                       <div className="text-xs text-slate-400 text-center px-4">
                         Screen is off.
                         <br />
@@ -343,7 +402,7 @@ export const UsbDeviceModal: React.FC<UsbDeviceModalProps> = ({
                   </button>
                   <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
                     Commands are sent straight to the phone over USB (adb) alongside cloud companion policies.
-                    {status.updatedAt ? ` · Updated ${new Date(status.updatedAt).toLocaleTimeString()}` : ''}
+                    {effectiveStatus?.updatedAt ? ` · Updated ${new Date(effectiveStatus.updatedAt).toLocaleTimeString()}` : ''}
                   </p>
                 </div>
               </div>

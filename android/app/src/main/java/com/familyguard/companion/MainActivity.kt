@@ -284,15 +284,20 @@ private fun FamilyGuardApp(
                 val body = JSONObject().put("pairingCode", pairingCode).toString()
                 val req = Request.Builder()
                     .url("$base/api/device/pair/validate")
+                    .header("Accept", "application/json")
                     .post(body.toRequestBody("application/json".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { res ->
                     val raw = res.body?.string().orEmpty()
+                    val finalUrl = res.request.url.toString()
+                    if (isHtmlResponse(raw, finalUrl)) {
+                        error("This URL requires a browser login (AI Studio preview proxy). Publish your FamilyGuard app first and enter the public published URL.")
+                    }
                     if (!res.isSuccessful) {
                         val msg = runCatching {
                             JSONObject(raw).optJSONObject("error")?.optString("message")
                         }.getOrNull()
-                        error(msg?.takeIf { it.isNotBlank() } ?: "Invalid or expired binding code.")
+                        error(msg?.takeIf { it.isNotBlank() } ?: "Invalid or expired binding code (HTTP ${res.code}).")
                     }
                     JSONObject(raw).optString("childName", "")
                 }
@@ -423,10 +428,15 @@ private fun FamilyGuardApp(
                     }
                     val req = Request.Builder()
                         .url("$base/api/device/pair")
+                        .header("Accept", "application/json")
                         .post(payload.toString().toRequestBody("application/json".toMediaType()))
                         .build()
                     httpClient.newCall(req).execute().use { res ->
                         val raw = res.body?.string().orEmpty()
+                        val finalUrl = res.request.url.toString()
+                        if (isHtmlResponse(raw, finalUrl)) {
+                            error("Server returned an HTML login page instead of JSON. Publish your FamilyGuard app and use the public published URL (not an ais-dev or ais-pre preview link).")
+                        }
                         if (!res.isSuccessful) {
                             val errMsg = runCatching {
                                 JSONObject(raw).optJSONObject("error")?.optString("message")
@@ -1700,6 +1710,13 @@ private fun ReliabilitySettingsRow(
             Text(buttonLabel, fontSize = 11.sp)
         }
     }
+}
+
+private fun isHtmlResponse(raw: String, finalUrl: String): Boolean {
+    val trimmed = raw.trimStart()
+    return trimmed.startsWith("<!doctype", ignoreCase = true) ||
+        trimmed.startsWith("<html", ignoreCase = true) ||
+        finalUrl.contains("__cookie_check", ignoreCase = true)
 }
 
 private fun hasUsageAccess(context: Context): Boolean {

@@ -63,6 +63,15 @@ test('24/7 device WebSocket channel, live command push, and network/app/domain t
     body: JSON.stringify({ childId: 'child-ws-1', name: 'Nabil' }),
   }).then((r) => r.json());
 
+  const validated = await fetch(`${base}/api/device/pair/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingCode: reg.pairingCode }),
+  }).then((r) => r.json());
+  assert.equal(validated.status, 'valid');
+  assert.equal(validated.childName, 'Nabil');
+  assert.equal(validated.consumed, false);
+
   const paired = await fetch(`${base}/api/device/pair`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

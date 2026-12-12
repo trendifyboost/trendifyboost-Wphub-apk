@@ -177,6 +177,25 @@ export function createDeviceRoutes({
   const router = Router();
   const auth: RequestHandler = createBearerAuth({ tokens, store });
 
+  router.post('/pair/validate', (req, res) => {
+    const limited = limiter.check(`pair:${req.ip ?? 'unknown'}`);
+    if (!limited.allowed) throw rateLimited(limited.retryAfterSeconds);
+
+    const body = asObject(req.body);
+    const pairingCode = requireString(body, 'pairingCode', { max: 12 });
+    const child = findChildByPairingCode(store, pairingCode);
+    if (!child) throw unknownCode();
+    assertPairingUsable(child, now());
+
+    res.json({
+      status: 'valid',
+      childId: child.childId,
+      childName: child.name,
+      deviceName: child.deviceName ?? 'Android device',
+      consumed: false,
+    });
+  });
+
   router.post('/pair', (req, res) => {
     const limited = limiter.check(`pair:${req.ip ?? 'unknown'}`);
     if (!limited.allowed) throw rateLimited(limited.retryAfterSeconds);
