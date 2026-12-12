@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ChildProfile, ActivityAlert, TimeRequest } from '../types';
+import { downloadCsvFile, safeFilenamePart, type CsvCellValue } from '../lib/csvExport';
 import {
   Bell,
   AlertTriangle,
@@ -12,11 +13,6 @@ import {
   Download,
 } from 'lucide-react';
 
-function escapeCsvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
-
 interface AlertsAndApprovalsProps {
   child: ChildProfile;
   alerts: ActivityAlert[];
@@ -25,6 +21,7 @@ interface AlertsAndApprovalsProps {
   onRejectRequest: (requestId: string) => void;
   onDismissAlert: (alertId: string) => void;
   onClearAllAlerts: () => void;
+  onExportFullActivityCsv?: () => void;
 }
 
 export const AlertsAndApprovals: React.FC<AlertsAndApprovalsProps> = ({
@@ -35,10 +32,12 @@ export const AlertsAndApprovals: React.FC<AlertsAndApprovalsProps> = ({
   onRejectRequest,
   onDismissAlert,
   onClearAllAlerts,
+  onExportFullActivityCsv,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
 
-  const pendingRequests = requests.filter((r) => r.childId === child.id && r.status === 'pending');
+  const childRequests = requests.filter((r) => r.childId === child.id);
+  const pendingRequests = childRequests.filter((r) => r.status === 'pending');
   const childAlerts = alerts.filter((a) => a.childId === child.id);
 
   const filteredAlerts = childAlerts.filter((alert) => {
@@ -51,35 +50,34 @@ export const AlertsAndApprovals: React.FC<AlertsAndApprovalsProps> = ({
   });
 
   const handleExportCsv = () => {
-    const rowsToExport = filteredAlerts;
-    const headers = ['Timestamp', 'Child', 'Type', 'Severity', 'Title', 'Details'];
-    const lines = [
-      headers.map(escapeCsvCell).join(','),
-      ...rowsToExport.map((alert) =>
-        [
-          alert.timestamp,
-          child.name,
-          alert.type,
-          alert.severity,
-          alert.title,
-          alert.details,
-        ]
-          .map((cell) => escapeCsvCell(String(cell ?? '')))
-          .join(',')
-      ),
+    const headers = ['Timestamp', 'Child', 'Category', 'Type / Status', 'Severity', 'Title / Request', 'Details'];
+    const rows: CsvCellValue[][] = [
+      ...filteredAlerts.map((alert) => [
+        alert.timestamp,
+        child.name,
+        'Safety Alert',
+        alert.type,
+        alert.severity,
+        alert.title,
+        alert.details,
+      ]),
+      ...childRequests.map((req) => [
+        req.timestamp,
+        child.name,
+        'Time Request',
+        req.status,
+        'info',
+        `+${req.requestedMinutes}m (${req.appName || 'General'})`,
+        req.reason,
+      ]),
     ];
 
-    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const safeName = child.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'child';
     const dateStamp = new Date().toISOString().slice(0, 10);
-    link.href = url;
-    link.download = `familyguard-${safeName}-activity-log-${dateStamp}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCsvFile(
+      `familyguard-${safeFilenamePart(child.name)}-activity-log-${dateStamp}.csv`,
+      headers,
+      rows
+    );
   };
 
   return (
@@ -97,27 +95,39 @@ export const AlertsAndApprovals: React.FC<AlertsAndApprovalsProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={filteredAlerts.length === 0}
-            className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-500/15 hover:bg-teal-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-teal-300 border border-teal-500/35 transition-colors whitespace-nowrap"
+            disabled={filteredAlerts.length === 0 && childRequests.length === 0}
+            className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-500/15 hover:bg-teal-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-teal-300 border border-teal-500/35 transition-colors whitespace-nowrap shrink-0"
             title={
-              filteredAlerts.length === 0
-                ? 'No activity alerts to export'
-                : `Download ${filteredAlerts.length} activity alert(s) as CSV`
+              filteredAlerts.length === 0 && childRequests.length === 0
+                ? 'No activity alerts or requests to export'
+                : `Download ${filteredAlerts.length} alert(s) and ${childRequests.length} request(s) as CSV`
             }
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Export CSV</span>
           </button>
 
+          {onExportFullActivityCsv && (
+            <button
+              type="button"
+              onClick={onExportFullActivityCsv}
+              className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap shrink-0"
+              title="Download combined device activity, remote commands, and sync history CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <span>Full Activity &amp; Sync CSV</span>
+            </button>
+          )}
+
           {childAlerts.length > 0 && (
             <button
               type="button"
               onClick={onClearAllAlerts}
-              className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 transition-colors whitespace-nowrap"
+              className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" /> Clear History
             </button>

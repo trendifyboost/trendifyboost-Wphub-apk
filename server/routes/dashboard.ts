@@ -3,6 +3,7 @@ import type {
   PairingInfo,
   PushPolicyResponse,
   RegisterChildResponse,
+  ScreenMirrorFrame,
   ServerChildView,
 } from '../../shared/api';
 import type { Store } from '../state/store';
@@ -25,9 +26,10 @@ export interface DashboardRouteDeps {
   hub: Hub;
   config: ServerConfig;
   now: () => number;
+  screenFrames?: Map<string, ScreenMirrorFrame>;
 }
 
-export function createDashboardRoutes({ store, presence, hub, config, now }: DashboardRouteDeps): Router {
+export function createDashboardRoutes({ store, presence, hub, config, now, screenFrames }: DashboardRouteDeps): Router {
   const router = Router();
 
   const requireChild = (childId: string): StoredChild => {
@@ -182,7 +184,12 @@ export function createDashboardRoutes({ store, presence, hub, config, now }: Das
 
   router.get('/children/:childId/status', (req, res) => {
     const child = requireChild(req.params.childId);
-    res.json(toChildStatus(child, presence.isOnline(child)));
+    res.json(toChildStatus(child, presence.isOnline(child), presence.isDeviceConnected(child.childId)));
+  });
+
+  router.get('/children/:childId/screen-frame', (req, res) => {
+    const child = requireChild(req.params.childId);
+    res.json({ childId: child.childId, frame: screenFrames?.get(child.childId) ?? null });
   });
 
   router.get('/children/:childId/commands', (req, res) => {

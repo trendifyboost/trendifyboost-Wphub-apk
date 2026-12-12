@@ -320,6 +320,26 @@ dependencies {
             </intent-filter>
         </service>
 
+        <!-- Disclosed Accessibility Service for bedtime & daily screen-limit enforcement -->
+        <service
+            android:name=".service.FamilyGuardAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Transparent, consented MediaProjection screen mirroring service -->
+        <service
+            android:name=".service.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <!-- Firebase Cloud Messaging Remote Push Sync Service -->
         <service
             android:name=".sync.FcmPolicyService"
@@ -419,6 +439,8 @@ import ${safePkg}.admin.FamilyGuardDeviceAdminReceiver
 import ${safePkg}.data.ChildProfilePrefs
 import ${safePkg}.data.PolicyRepository
 import ${safePkg}.filter.WebFilterVpnService
+import ${safePkg}.service.FamilyGuardAccessibilityService
+import ${safePkg}.service.ScreenMirrorService
 import ${safePkg}.sync.PolicySyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -477,10 +499,15 @@ private val MONTH_NAMES = listOf(
 
 data class DeepLinkPayload(
     val pairingCode: String? = null,
-    val guardianEmail: String? = null
+    val guardianEmail: String? = null,
+    val requestScreenMirror: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_REQUEST_SCREEN_MIRROR = "extra_request_screen_mirror"
+    }
+
     private var deepLinkState by mutableStateOf(DeepLinkPayload())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -513,13 +540,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun parseDeepLink(intent: Intent?): DeepLinkPayload {
-        val data = intent?.data ?: return DeepLinkPayload()
-        val rawCode = data.getQueryParameter("connect")
-            ?: data.getQueryParameter("code")
+        val requestMirror = intent?.getBooleanExtra(EXTRA_REQUEST_SCREEN_MIRROR, false) == true
+        val data = intent?.data
+        val rawCode = data?.getQueryParameter("connect")
+            ?: data?.getQueryParameter("code")
             ?: ""
         val cleanCode = rawCode.filter { it.isDigit() }.take(6).ifBlank { null }
-        val guardian = data.getQueryParameter("guardian")?.trim()?.ifBlank { null }
-        return DeepLinkPayload(pairingCode = cleanCode, guardianEmail = guardian)
+        val guardian = data?.getQueryParameter("guardian")?.trim()?.ifBlank { null }
+        return DeepLinkPayload(
+            pairingCode = cleanCode,
+            guardianEmail = guardian,
+            requestScreenMirror = requestMirror
+        )
     }
 }
 
@@ -668,7 +700,11 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        screenSharePromptVerified = (result.resultCode == Activity.RESULT_OK)
+        val granted = (result.resultCode == Activity.RESULT_OK && result.data != null)
+        screenSharePromptVerified = granted
+        if (granted && isPaired) {
+            ScreenMirrorService.start(context, result.resultCode, result.data!!)
+        }
         permRefreshTick += 1
     }
 
@@ -768,17 +804,26 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
     }
 
     if (isPaired) {
+        var showMirrorConsentPrompt by remember(deepLink.requestScreenMirror) {
+            mutableStateOf(deepLink.requestScreenMirror && !ScreenMirrorService.isRunning)
+        }
         ConnectedCompanionScreen(
             repo = repo,
             httpClient = httpClient,
+            showMirrorConsentPrompt = showMirrorConsentPrompt,
+            onDismissMirrorConsent = { showMirrorConsentPrompt = false },
             onRequestRuntimePermissions = { perms ->
                 runtimePermLauncher.launch(perms)
             },
             onRequestScreenShare = {
+                showMirrorConsentPrompt = false
                 val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
                 if (mpm != null) {
                     screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
                 }
+            },
+            onStopScreenShare = {
+                ScreenMirrorService.stop(context)
             },
             onPrepareVpn = {
                 val prepare = VpnService.prepare(context)
@@ -786,6 +831,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                 else context.startService(Intent(context, WebFilterVpnService::class.java))
             },
             onUnpairedReset = {
+                ScreenMirrorService.stop(context)
                 repo.clearPairing()
                 isPaired = false
                 currentStep = OnboardingStep.CONSENT
@@ -1217,6 +1263,8 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                 OnboardingStep.PERMISSIONS -> {
                     val usageGranted = remember(permRefreshTick) { hasUsageAccess(context) }
                     val overlayGranted = remember(permRefreshTick) { Settings.canDrawOverlays(context) }
+                    val accessibilityGranted = remember(permRefreshTick) { isAccessibilityServiceEnabled(context) }
+                    val vpnGranted = remember(permRefreshTick) { VpnService.prepare(context) == null }
                     val camGranted = remember(permRefreshTick) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     }
@@ -1226,6 +1274,20 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                     val locGranted = remember(permRefreshTick) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                     }
+                    val notifGranted = remember(permRefreshTick) {
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    }
+                    val grantedDeviceCount = listOf(
+                        usageGranted,
+                        overlayGranted,
+                        accessibilityGranted,
+                        vpnGranted,
+                        camGranted,
+                        micGranted,
+                        locGranted,
+                        notifGranted
+                    ).count { it }
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Slate900),
@@ -1238,20 +1300,57 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Grant Device Permissions",
+                                text = "Device-Level Permissions",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
-                                text = "To ensure FamilyGuard works properly, grant the categories below. Standard Android dialogs confirm each access.",
+                                text = "Grant the device-level permissions below so screen limits, lock overlays, GPS, and safety alerts work reliably.",
                                 fontSize = 12.sp,
                                 color = Slate400
                             )
 
+                            Surface(
+                                color = if (grantedDeviceCount == 8) Emerald500.copy(alpha = 0.14f) else Slate950,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (grantedDeviceCount == 8) Emerald500.copy(alpha = 0.45f) else Slate800
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "\$grantedDeviceCount / 8 Permissions Allowed",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (grantedDeviceCount == 8) Emerald400 else Color.White
+                                        )
+                                        Text(
+                                            text = "Device Admin & Battery Exemption follow in Step 5",
+                                            fontSize = 11.sp,
+                                            color = Slate400
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { launchSelectedRuntimePermissions() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("Allow Runtime", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
                             PermissionToggleCard(
                                 title = "Usage Limits & Remote Lock",
-                                subtitle = "Usage Access (\${if (usageGranted) "Allowed" else "Tap below"}) & Display Over Other Apps (\${if (overlayGranted) "Allowed" else "Tap below"})",
+                                subtitle = "Usage Access: \${if (usageGranted) "Allowed" else "Tap below"} · Overlay: \${if (overlayGranted) "Allowed" else "Tap below"} · Accessibility: \${if (accessibilityGranted) "Allowed" else "Tap below"}",
                                 checked = allowTelemetry && allowRemoteControl,
                                 onCheckedChange = {
                                     allowTelemetry = it
@@ -1289,7 +1388,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Accessibility", fontSize = 11.sp)
+                                    Text(if (accessibilityGranted) "Access. OK" else "Accessibility", fontSize = 11.sp)
                                 }
                             }
 
@@ -1320,7 +1419,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
 
                             PermissionToggleCard(
                                 title = "Camera & Microphone",
-                                subtitle = "Camera: \${if (camGranted) "Allowed" else "Prompt"} · Mic: \${if (micGranted) "Allowed" else "Prompt"} (shows OS indicator)",
+                                subtitle = "Camera: \${if (camGranted) "Allowed" else "Needs Permission"} · Mic: \${if (micGranted) "Allowed" else "Needs Permission"}",
                                 checked = allowCamera && allowMicrophone,
                                 onCheckedChange = {
                                     allowCamera = it
@@ -1330,7 +1429,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
 
                             PermissionToggleCard(
                                 title = "Location & Parent Notices",
-                                subtitle = "GPS: \${if (locGranted) "Allowed" else "Prompt"} · High-priority parent alerts",
+                                subtitle = "GPS: \${if (locGranted) "Allowed" else "Needs Permission"} · Alerts: \${if (notifGranted) "Allowed" else "Needs Permission"}",
                                 checked = allowLocation && allowNotifications,
                                 onCheckedChange = {
                                     allowLocation = it
@@ -1344,7 +1443,11 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Prompt Selected Permissions", fontSize = 11.sp)
+                                    Text(
+                                        if (camGranted && micGranted && locGranted && notifGranted) "Runtime All OK"
+                                        else "Allow All Runtime",
+                                        fontSize = 11.sp
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -1355,7 +1458,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Web Firewall (VPN)", fontSize = 11.sp)
+                                    Text(if (vpnGranted) "Firewall OK" else "Web Firewall (VPN)", fontSize = 11.sp)
                                 }
                             }
 
@@ -1642,8 +1745,11 @@ private fun SetupCompletedScreen(
 private fun ConnectedCompanionScreen(
     repo: PolicyRepository,
     httpClient: OkHttpClient,
+    showMirrorConsentPrompt: Boolean,
+    onDismissMirrorConsent: () -> Unit,
     onRequestRuntimePermissions: (Array<String>) -> Unit,
     onRequestScreenShare: () -> Unit,
+    onStopScreenShare: () -> Unit,
     onPrepareVpn: () -> Unit,
     onUnpairedReset: () -> Unit
 ) {
@@ -1653,6 +1759,7 @@ private fun ConnectedCompanionScreen(
     var policy by remember { mutableStateOf(repo.loadPolicy()) }
     var statusBanner by remember { mutableStateOf("Connected & protecting transparently") }
     var showFixSheet by remember { mutableStateOf(false) }
+    var isMirroring by remember { mutableStateOf(ScreenMirrorService.isRunning) }
 
     val batteryManager = remember {
         context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
@@ -1828,12 +1935,68 @@ private fun ConnectedCompanionScreen(
                 }
             }
 
-            OutlinedButton(
-                onClick = onPrepareVpn,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Enable Local Web Firewall (VpnService)", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onPrepareVpn,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Web Firewall (VPN)", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = {
+                        if (ScreenMirrorService.isRunning) {
+                            onStopScreenShare()
+                            isMirroring = false
+                            statusBanner = "Screen mirroring stopped"
+                        } else {
+                            onRequestScreenShare()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isMirroring || ScreenMirrorService.isRunning) Rose500 else Teal500,
+                        contentColor = if (isMirroring || ScreenMirrorService.isRunning) Color.White else Slate950
+                    ),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        if (isMirroring || ScreenMirrorService.isRunning) "Stop Mirroring" else "Share Screen",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (showMirrorConsentPrompt) {
+                AlertDialog(
+                    onDismissRequest = onDismissMirrorConsent,
+                    containerColor = Slate900,
+                    title = {
+                        Text(
+                            "Screen Mirroring Requested",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            "Your parent asked to view your screen live. Tap Share Screen to review the Android system cast prompt.",
+                            color = Slate300,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = onRequestScreenShare) {
+                            Text("Share Screen", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = onDismissMirrorConsent) {
+                            Text("Decline", color = Slate400)
+                        }
+                    }
+                )
             }
 
             TextButton(
@@ -1856,6 +2019,14 @@ private fun ConnectedCompanionScreen(
         val adminOk = isDeviceAdminActive(context)
         val batteryOk = isIgnoringBatteryOptimizations(context)
         val usageOk = hasUsageAccess(context)
+        val accessibilityOk = isAccessibilityServiceEnabled(context)
+        val overlayOk = Settings.canDrawOverlays(context)
+        val vpnOk = VpnService.prepare(context) == null
+        val gpsOk = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
+        val camOk = hasPerm(Manifest.permission.CAMERA)
+        val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
+        val notifOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasPerm(Manifest.permission.POST_NOTIFICATIONS)
+        val totalAllowed = listOf(adminOk, batteryOk, usageOk, accessibilityOk, overlayOk, vpnOk, gpsOk, camOk, micOk, notifOk).count { it }
 
         Dialog(onDismissRequest = { showFixSheet = false }) {
             Card(
@@ -1870,7 +2041,30 @@ private fun ConnectedCompanionScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Fix Permission Issues", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        text = "Device-Level Permissions (\$totalAllowed / 10 Allowed)",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Button(
+                        onClick = {
+                            val runtimePerms = buildList {
+                                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                add(Manifest.permission.CAMERA)
+                                add(Manifest.permission.RECORD_AUDIO)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                            onRequestRuntimePermissions(runtimePerms.toTypedArray())
+                        },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Allow All Runtime Permissions", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                     FixRow(
                         label = "Device Admin Lock",
                         granted = adminOk
@@ -1890,6 +2084,12 @@ private fun ConnectedCompanionScreen(
                         openBatteryOptimizationSettings(context) { context.startActivity(it) }
                     }
                     FixRow(
+                        label = "Accessibility Service",
+                        granted = accessibilityOk
+                    ) {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    FixRow(
                         label = "Background Auto-Start",
                         granted = false,
                         buttonText = "Settings"
@@ -1898,7 +2098,7 @@ private fun ConnectedCompanionScreen(
                     }
                     FixRow(
                         label = "GPS Location",
-                        granted = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
+                        granted = gpsOk
                     ) {
                         onRequestRuntimePermissions(
                             arrayOf(
@@ -1909,20 +2109,20 @@ private fun ConnectedCompanionScreen(
                     }
                     FixRow(
                         label = "Camera",
-                        granted = hasPerm(Manifest.permission.CAMERA)
+                        granted = camOk
                     ) {
                         onRequestRuntimePermissions(arrayOf(Manifest.permission.CAMERA))
                     }
                     FixRow(
                         label = "Microphone",
-                        granted = hasPerm(Manifest.permission.RECORD_AUDIO)
+                        granted = micOk
                     ) {
                         onRequestRuntimePermissions(arrayOf(Manifest.permission.RECORD_AUDIO))
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         FixRow(
                             label = "Notifications",
-                            granted = hasPerm(Manifest.permission.POST_NOTIFICATIONS)
+                            granted = notifOk
                         ) {
                             onRequestRuntimePermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                         }
@@ -1935,7 +2135,7 @@ private fun ConnectedCompanionScreen(
                     }
                     FixRow(
                         label = "Overlay Lock Screen",
-                        granted = Settings.canDrawOverlays(context)
+                        granted = overlayOk
                     ) {
                         context.startActivity(
                             Intent(
@@ -1943,6 +2143,12 @@ private fun ConnectedCompanionScreen(
                                 Uri.parse("package:\${context.packageName}")
                             )
                         )
+                    }
+                    FixRow(
+                        label = "Web Firewall (VpnService)",
+                        granted = vpnOk
+                    ) {
+                        onPrepareVpn()
                     }
                     FixRow(
                         label = "Screen Share (Per-Session)",
@@ -2005,6 +2211,18 @@ private fun hasUsageAccess(context: Context): Boolean {
 private fun isDeviceAdminActive(context: Context): Boolean {
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
     return dpm.isAdminActive(ComponentName(context, FamilyGuardDeviceAdminReceiver::class.java))
+}
+
+private fun isAccessibilityServiceEnabled(context: Context): Boolean {
+    val enabled = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+    if (!enabled) return false
+    val services = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: return false
+    val expected = ComponentName(context, FamilyGuardAccessibilityService::class.java).flattenToString()
+    val shortExpected = ComponentName(context, FamilyGuardAccessibilityService::class.java).flattenToShortString()
+    return services.split(':').any { it.equals(expected, ignoreCase = true) || it.equals(shortExpected, ignoreCase = true) }
 }
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -2392,6 +2610,7 @@ class FcmPolicyService : FirebaseMessagingService() {
       content: `package ${safePkg}.sync
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
@@ -2403,15 +2622,23 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.media.RingtoneManager
+import android.net.VpnService
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.*
+import android.app.PendingIntent
 import ${safePkg}.BuildConfig
 import ${safePkg}.DeviceLockedActivity
+import ${safePkg}.MainActivity
 import ${safePkg}.admin.FamilyGuardDeviceAdminReceiver
 import ${safePkg}.data.PolicyRepository
+import ${safePkg}.service.FamilyGuardAccessibilityService
+import ${safePkg}.service.ScreenMirrorService
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -2483,6 +2710,7 @@ class PolicySyncWorker(
             put("isCharging", batteryManager?.isCharging ?: false)
             put("screenTimeMinutes", todayUsageMinutes)
             put("policyVersionApplied", appliedVersion)
+            put("permissionStates", collectPermissionStates())
             if (lastLoc != null) {
                 put("location", JSONObject().apply {
                     put("lat", lastLoc.latitude)
@@ -2500,6 +2728,56 @@ class PolicySyncWorker(
             .build()
 
         client.newCall(hbReq).execute().use { }
+    }
+
+    private fun collectPermissionStates(): JSONObject {
+        fun grantedOrDenied(ok: Boolean) = if (ok) "granted" else "denied"
+        val dpm = applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        val adminOk = dpm?.isAdminActive(ComponentName(applicationContext, FamilyGuardDeviceAdminReceiver::class.java)) == true
+        val appOps = applicationContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        val usageOk = if (appOps != null) {
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), applicationContext.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), applicationContext.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } else false
+        val overlayOk = Settings.canDrawOverlays(applicationContext)
+        val accessibilityServices = Settings.Secure.getString(
+            applicationContext.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        val expectedComponent = ComponentName(applicationContext, FamilyGuardAccessibilityService::class.java)
+        val accessibilityOk = Settings.Secure.getInt(applicationContext.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
+            accessibilityServices.split(':').any {
+                it.equals(expectedComponent.flattenToString(), ignoreCase = true) ||
+                    it.equals(expectedComponent.flattenToShortString(), ignoreCase = true)
+            }
+        val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryOk = pm?.isIgnoringBatteryOptimizations(applicationContext.packageName) ?: true
+        val locOk = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val camOk = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val notifOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val vpnOk = runCatching { VpnService.prepare(applicationContext) == null }.getOrDefault(false)
+
+        return JSONObject().apply {
+            put("deviceAdmin", grantedOrDenied(adminOk))
+            put("usageAccess", grantedOrDenied(usageOk))
+            put("overlayLock", grantedOrDenied(overlayOk))
+            put("accessibility", grantedOrDenied(accessibilityOk))
+            put("batteryOptimization", grantedOrDenied(batteryOk))
+            put("location", grantedOrDenied(locOk))
+            put("camera", grantedOrDenied(camOk))
+            put("microphone", grantedOrDenied(micOk))
+            put("notifications", grantedOrDenied(notifOk))
+            put("screenShare", if (ScreenMirrorService.isRunning) "granted" else "on_demand")
+            put("vpnFilter", if (vpnOk) "granted" else "pending")
+        }
     }
 
     private fun queryLastKnownLocation(): Location? {
@@ -2609,9 +2887,46 @@ class PolicySyncWorker(
                 if (loc != null) "executed" to "GPS reported (±\${loc.accuracy.toInt()}m)"
                 else "executed" to "Ping received (location permission missing)"
             }
+            "request_screen_mirror" -> {
+                showScreenMirrorRequestNotification()
+                "executed" to "Screen mirroring consent prompt shown to child"
+            }
+            "stop_screen_mirror" -> {
+                ScreenMirrorService.stop(applicationContext)
+                "executed" to "Screen mirroring stopped"
+            }
             "force_sync" -> "executed" to "Policy synchronized"
             else -> "failed" to "Unsupported action: \$action"
         }
+    }
+
+    private fun showScreenMirrorRequestNotification() {
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channelId = "familyguard_parent_notices"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Parent Notices", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_REQUEST_SCREEN_MIRROR, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            9042,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("Parent Requested Screen Mirroring")
+            .setContentText("Tap to review and approve live screen sharing.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(9042, notification)
     }
 
     private fun showParentNotice(message: String) {
@@ -2730,6 +3045,329 @@ class FamilyGuardDeviceAdminReceiver : DeviceAdminReceiver() {
 `,
     },
     {
+      path: `app/src/main/java/${pkgPath}/service/FamilyGuardAccessibilityService.kt`,
+      category: 'Kotlin Source',
+      language: 'kotlin',
+      description: 'Disclosed AccessibilityService enforcing bedtime and screen-time lock screens on foreground app switches',
+      content: `package ${safePkg}.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.view.accessibility.AccessibilityEvent
+import ${safePkg}.DeviceLockedActivity
+import ${safePkg}.data.PolicyRepository
+
+class FamilyGuardAccessibilityService : AccessibilityService() {
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName || isEmergencyOrSystemPackage(pkg)) return
+
+        val policy = PolicyRepository(applicationContext).loadPolicy()
+        if (policy.isBedtimeActive) {
+            val lockIntent = Intent(applicationContext, DeviceLockedActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("REASON", "BEDTIME_ACTIVE")
+            }
+            startActivity(lockIntent)
+        }
+    }
+
+    override fun onInterrupt() {
+        // No-op: service waits cleanly for the next window state transition
+    }
+
+    private fun isEmergencyOrSystemPackage(pkg: String): Boolean {
+        return pkg == "com.android.dialer" ||
+            pkg == "com.google.android.dialer" ||
+            pkg == "com.android.phone" ||
+            pkg == "com.android.server.telecom" ||
+            pkg == "com.android.systemui" ||
+            pkg == "com.android.settings"
+    }
+}
+`,
+    },
+    {
+      path: `app/src/main/java/${pkgPath}/service/ScreenMirrorService.kt`,
+      category: 'Kotlin Source',
+      language: 'kotlin',
+      description: 'Transparent foreground MediaProjection service streaming consented screen frames to the parent viewer',
+      content: `package ${safePkg}.service
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import ${safePkg}.BuildConfig
+import ${safePkg}.data.PolicyRepository
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import kotlin.concurrent.thread
+
+class ScreenMirrorService : Service() {
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+    private val httpClient = OkHttpClient()
+    private var lastFrameSentAt = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopMirroringAndNotifyServer()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val notification = buildForegroundNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        startProjection(resultCode, resultData)
+        return START_NOT_STICKY
+    }
+
+    private fun startProjection(resultCode: Int, resultData: Intent) {
+        tearDownProjection()
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager ?: return
+        val projection = mpm.getMediaProjection(resultCode, resultData)
+        mediaProjection = projection
+        isRunning = true
+
+        val metrics = resources.displayMetrics
+        val targetWidth = 540
+        val ratio = metrics.heightPixels.toFloat() / metrics.widthPixels.coerceAtLeast(1).toFloat()
+        val targetHeight = (targetWidth * ratio).toInt().coerceIn(360, 1080)
+
+        val threadHandler = HandlerThread("FamilyGuardScreenMirror").apply { start() }
+        captureThread = threadHandler
+        val handler = Handler(threadHandler.looper)
+        captureHandler = handler
+
+        val reader = ImageReader.newInstance(targetWidth, targetHeight, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopMirroringAndNotifyServer()
+            }
+        }, handler)
+
+        virtualDisplay = projection.createVirtualDisplay(
+            "FamilyGuardMirror",
+            targetWidth,
+            targetHeight,
+            metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            handler
+        )
+
+        reader.setOnImageAvailableListener({ imgReader ->
+            val image = imgReader.acquireLatestImage() ?: return@setOnImageAvailableListener
+            val now = System.currentTimeMillis()
+            if (now - lastFrameSentAt < 1400L) {
+                image.close()
+                return@setOnImageAvailableListener
+            }
+            lastFrameSentAt = now
+
+            try {
+                val plane = image.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * targetWidth
+                val rawBitmap = Bitmap.createBitmap(
+                    targetWidth + rowPadding / pixelStride,
+                    targetHeight,
+                    Bitmap.Config.ARGB_8888
+                )
+                rawBitmap.copyPixelsFromBuffer(buffer)
+                val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, targetWidth, targetHeight)
+                rawBitmap.recycle()
+
+                val out = ByteArrayOutputStream()
+                cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
+                cropped.recycle()
+
+                val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                postFrame(dataUrl, targetWidth, targetHeight, active = true)
+            } catch (_: Exception) {
+                // Ignore transient frame capture errors
+            } finally {
+                image.close()
+            }
+        }, handler)
+    }
+
+    private fun postFrame(imageDataUrl: String, width: Int, height: Int, active: Boolean) {
+        val repo = PolicyRepository(applicationContext)
+        val token = repo.getDeviceToken() ?: return
+        val baseUrl = repo.getBaseUrl(BuildConfig.DASHBOARD_BASE_URL)
+        val body = JSONObject().apply {
+            put("imageDataUrl", imageDataUrl)
+            put("width", width)
+            put("height", height)
+            put("active", active)
+            put("source", "android_media_projection")
+        }
+        val req = Request.Builder()
+            .url("\$baseUrl/api/device/screen-frame")
+            .header("Authorization", "Bearer \$token")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        runCatching { httpClient.newCall(req).execute().use { } }
+    }
+
+    private fun stopMirroringAndNotifyServer() {
+        isRunning = false
+        tearDownProjection()
+        thread {
+            postFrame("", 64, 64, active = false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun tearDownProjection() {
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { imageReader?.close() }
+        imageReader = null
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        runCatching { captureThread?.quitSafely() }
+        captureThread = null
+        captureHandler = null
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "familyguard_screen_mirror"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Live Screen Mirroring", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val stopIntent = Intent(this, ScreenMirrorService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this,
+            9043,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("FamilyGuard Screen Mirroring Active")
+            .setContentText("Your screen is shared with your parent. Tap Stop to end.")
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop Mirroring", stopPending)
+            .build()
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        tearDownProjection()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 9043
+        private const val ACTION_STOP = "com.familyguard.STOP_SCREEN_MIRROR"
+        private const val EXTRA_RESULT_CODE = "result_code"
+        private const val EXTRA_RESULT_DATA = "result_data"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, ScreenMirrorService::class.java).apply {
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            if (!isRunning) return
+            val intent = Intent(context, ScreenMirrorService::class.java).apply {
+                action = ACTION_STOP
+            }
+            context.startService(intent)
+        }
+    }
+}
+`,
+    },
+    {
+      path: 'app/src/main/res/xml/accessibility_service_config.xml',
+      category: 'Manifest & XML',
+      language: 'xml',
+      description: 'Google Play compliant AccessibilityService metadata (window transitions only, no window content retrieval)',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="150" />
+`,
+    },
+    {
       path: 'app/src/main/res/xml/device_admin.xml',
       category: 'Manifest & XML',
       language: 'xml',
@@ -2747,10 +3385,11 @@ class FamilyGuardDeviceAdminReceiver : DeviceAdminReceiver() {
       path: 'app/src/main/res/values/strings.xml',
       category: 'Manifest & XML',
       language: 'xml',
-      description: 'Application display name and Device Admin disclosure strings',
+      description: 'Application display name, Device Admin, and Accessibility disclosure strings',
       content: `<resources>
     <string name="app_name">${safeAppName}</string>
     <string name="device_admin_description">Allows FamilyGuard to lock the screen during bedtime or daily limit enforcement and monitor lock-screen unlock attempts.</string>
+    <string name="accessibility_service_description">Helps FamilyGuard enforce parent-approved bedtime and daily screen-time lock screens transparently. Never reads messages, passwords, or keystrokes.</string>
 </resources>
 `,
     },

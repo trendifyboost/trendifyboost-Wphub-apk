@@ -41,6 +41,7 @@ class FcmPolicyService : FirebaseMessagingService() {
             startActivity(lockIntent)
         }
 
+        AlwaysOnCompanionService.startIfPaired(applicationContext)
         PolicySyncWorker.triggerImmediateSync(applicationContext)
     }
 }

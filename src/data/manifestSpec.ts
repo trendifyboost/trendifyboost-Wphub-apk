@@ -96,6 +96,26 @@ export const COMPANION_MANIFEST_XML = `<?xml version="1.0" encoding="utf-8"?>
             </intent-filter>
         </service>
 
+        <!-- Disclosed Accessibility Service for bedtime & daily screen-limit enforcement -->
+        <service
+            android:name=".service.FamilyGuardAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Transparent, consented MediaProjection screen mirroring service -->
+        <service
+            android:name=".service.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <receiver
             android:name=".sync.BootReceiver"
             android:enabled="true"

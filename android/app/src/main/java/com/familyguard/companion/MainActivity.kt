@@ -61,6 +61,8 @@ import com.familyguard.companion.admin.FamilyGuardDeviceAdminReceiver
 import com.familyguard.companion.data.ChildProfilePrefs
 import com.familyguard.companion.data.PolicyRepository
 import com.familyguard.companion.filter.WebFilterVpnService
+import com.familyguard.companion.mirror.ScreenMirrorService
+import com.familyguard.companion.sync.AlwaysOnCompanionService
 import com.familyguard.companion.sync.PolicySyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -124,11 +126,16 @@ data class DeepLinkPayload(
 
 class MainActivity : ComponentActivity() {
     private var deepLinkState by mutableStateOf(DeepLinkPayload())
+    private var screenMirrorPromptTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         deepLinkState = parseDeepLink(intent)
+        if (isScreenMirrorPrompt(intent)) {
+            screenMirrorPromptTick += 1
+        }
         PolicySyncWorker.schedulePeriodicSync(applicationContext)
+        AlwaysOnCompanionService.startIfPaired(applicationContext)
 
         setContent {
             MaterialTheme(
@@ -142,7 +149,10 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Slate950) {
-                    FamilyGuardApp(deepLink = deepLinkState)
+                    FamilyGuardApp(
+                        deepLink = deepLinkState,
+                        screenMirrorPromptTick = screenMirrorPromptTick
+                    )
                 }
             }
         }
@@ -152,6 +162,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         deepLinkState = parseDeepLink(intent)
+        if (isScreenMirrorPrompt(intent)) {
+            screenMirrorPromptTick += 1
+        }
+    }
+
+    private fun isScreenMirrorPrompt(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.action == ACTION_REQUEST_SCREEN_MIRROR ||
+            intent.getBooleanExtra(EXTRA_PROMPT_SCREEN_MIRROR, false)
     }
 
     private fun parseDeepLink(intent: Intent?): DeepLinkPayload {
@@ -163,10 +182,18 @@ class MainActivity : ComponentActivity() {
         val guardian = data.getQueryParameter("guardian")?.trim()?.ifBlank { null }
         return DeepLinkPayload(pairingCode = cleanCode, guardianEmail = guardian)
     }
+
+    companion object {
+        const val ACTION_REQUEST_SCREEN_MIRROR = "com.familyguard.companion.action.REQUEST_SCREEN_MIRROR"
+        const val EXTRA_PROMPT_SCREEN_MIRROR = "prompt_screen_mirror"
+    }
 }
 
 @Composable
-private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
+private fun FamilyGuardApp(
+    deepLink: DeepLinkPayload,
+    screenMirrorPromptTick: Int = 0
+) {
     val context = LocalContext.current
     val repo = remember { PolicyRepository(context) }
     val httpClient = remember { OkHttpClient() }
@@ -310,8 +337,21 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        screenSharePromptVerified = (result.resultCode == Activity.RESULT_OK)
+        val granted = (result.resultCode == Activity.RESULT_OK && result.data != null)
+        screenSharePromptVerified = granted
+        if (granted && repo.isPaired()) {
+            ScreenMirrorService.start(context, result.resultCode, result.data!!)
+        }
         permRefreshTick += 1
+    }
+
+    LaunchedEffect(screenMirrorPromptTick, isPaired) {
+        if (screenMirrorPromptTick > 0 && isPaired && !ScreenMirrorService.isMirroring) {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            if (mpm != null) {
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
     }
 
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -402,6 +442,7 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                 repo.savePairing(code, token)
                 PolicySyncWorker.schedulePeriodicSync(context)
                 PolicySyncWorker.triggerImmediateSync(context)
+                AlwaysOnCompanionService.startIfPaired(context)
                 currentStep = OnboardingStep.COMPLETED
             }.onFailure { err ->
                 enrollError = err.message ?: "Unable to connect to FamilyGuard server."
@@ -428,6 +469,8 @@ private fun FamilyGuardApp(deepLink: DeepLinkPayload) {
                 else context.startService(Intent(context, WebFilterVpnService::class.java))
             },
             onUnpairedReset = {
+                ScreenMirrorService.stop(context)
+                AlwaysOnCompanionService.stop(context)
                 repo.clearPairing()
                 isPaired = false
                 currentStep = OnboardingStep.CONSENT
@@ -1312,6 +1355,8 @@ private fun ConnectedCompanionScreen(
             .verticalScroll(rememberScrollState())
     ) {
         // Persistent Visible Status Banner
+        val socketLive = AlwaysOnCompanionService.isSocketConnected
+        val mirrorLive = ScreenMirrorService.isMirroring
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1319,7 +1364,11 @@ private fun ConnectedCompanionScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Text(
-                text = "FamilyGuard Active · Managed by ${profile.guardianEmail.ifBlank { "Parent" }}",
+                text = buildString {
+                    append(if (socketLive) "24/7 Live Channel Connected" else "FamilyGuard Active (Syncing)")
+                    if (mirrorLive) append(" · Screen Mirroring ON")
+                    append(" · Managed by ${profile.guardianEmail.ifBlank { "Parent" }}")
+                },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Emerald400
@@ -1366,7 +1415,7 @@ private fun ConnectedCompanionScreen(
                         )
                     }
                     Text(
-                        text = "Bound",
+                        text = if (socketLive) "24/7 Live" else "Bound",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Emerald400
@@ -1386,6 +1435,7 @@ private fun ConnectedCompanionScreen(
                     Text("Daily Screen Limit: ${policy.dailyLimitMinutes} minutes", color = Slate300, fontSize = 13.sp)
                     Text("Bedtime Schedule: ${policy.bedtimeStart} – ${policy.bedtimeEnd}", color = Slate300, fontSize = 13.sp)
                     Text("Internet Paused: ${if (policy.isInternetPaused) "Yes" else "No"}", color = Slate300, fontSize = 13.sp)
+                    Text("24/7 WebSocket Tunnel: ${if (socketLive) "Connected" else "Reconnecting..."}", color = Slate300, fontSize = 13.sp)
                     Text(
                         text = "Last Sync: ${policy.lastSyncTimestamp}",
                         fontFamily = FontFamily.Monospace,
@@ -1468,6 +1518,25 @@ private fun ConnectedCompanionScreen(
                 ) {
                     Text("Emergency SOS", fontWeight = FontWeight.Bold)
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (ScreenMirrorService.isMirroring) {
+                        ScreenMirrorService.stop(context)
+                        statusBanner = "Live screen mirroring stopped"
+                    } else {
+                        onRequestScreenShare()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    if (ScreenMirrorService.isMirroring) "Stop Live Screen Mirroring"
+                    else "Start Live Screen Mirroring (Parent View)",
+                    fontSize = 12.sp
+                )
             }
 
             OutlinedButton(

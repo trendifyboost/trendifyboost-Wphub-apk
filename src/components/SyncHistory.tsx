@@ -17,7 +17,9 @@ import {
   ChevronDown,
   ChevronUp,
   Activity,
+  Download,
 } from 'lucide-react';
+import { buildSyncHistoryCsv, downloadCsvFile } from '../lib/csvExport';
 
 interface SyncHistoryProps {
   child: ChildProfile;
@@ -70,6 +72,11 @@ export const SyncHistory: React.FC<SyncHistoryProps> = ({
 
   const filteredEvents =
     statusFilter === 'All' ? events : events.filter((e) => e.status === statusFilter);
+
+  const handleExportSyncCsv = () => {
+    const { filename, headers, rows } = buildSyncHistoryCsv(child, filteredEvents);
+    downloadCsvFile(filename, headers, rows);
+  };
 
   // Latency statistics & sparkline geometry from recent successful syncs (oldest -> newest)
   const latencyStats = useMemo(() => {
@@ -244,6 +251,21 @@ export const SyncHistory: React.FC<SyncHistoryProps> = ({
             >
               <Send className="w-3.5 h-3.5 shrink-0" />
               <span>Push Policy Sync</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportSyncCsv}
+              disabled={filteredEvents.length === 0}
+              title={
+                filteredEvents.length === 0
+                  ? 'No sync events to export'
+                  : `Export ${filteredEvents.length} sync event(s) as CSV`
+              }
+              className="min-h-[44px] sm:min-h-[38px] px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-semibold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <span>Export CSV</span>
             </button>
 
             {events.length > 0 && (

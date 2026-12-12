@@ -31,7 +31,7 @@ import {
   Check,
 } from 'lucide-react';
 import { api, ApiClientError, describeApiError } from '../lib/apiClient';
-import type { PolicyDto, RemoteCommandDto } from '../../shared/api';
+import type { DevicePermissionStates, PolicyDto, RemoteCommandDto } from '../../shared/api';
 
 export const CHILD_COMPANION_STORAGE_KEY = 'familyguard_child_companion_v1';
 
@@ -246,12 +246,23 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
   const [parentNotice, setParentNotice] = useState<{ title: string; body: string } | null>(null);
   const [alarmActive, setAlarmActive] = useState(false);
   const [recentActions, setRecentActions] = useState<string[]>([]);
+  const [isMirroring, setIsMirroring] = useState(false);
+  const [mirrorBusy, setMirrorBusy] = useState(false);
+  const [mirrorConsentRequest, setMirrorConsentRequest] = useState<{ commandId?: string } | null>(null);
+  const [mirrorError, setMirrorError] = useState<string | null>(null);
 
   const alarmTimerRef = useRef<number | null>(null);
   const alarmAudioRef = useRef<AudioContext | null>(null);
   const geoRef = useRef<GeoSnapshot | null>(null);
   const batteryRef = useRef<BatterySnapshot>({ level: 100, charging: false });
   const screenMinutesRef = useRef(0);
+  const storedRef = useRef<StoredChildCompanion | null>(stored);
+  const geoStatusRef = useRef<'idle' | 'granted' | 'denied'>(geoStatus);
+  const isMirroringRef = useRef(false);
+  const mirrorStreamRef = useRef<MediaStream | null>(null);
+  const mirrorTimerRef = useRef<number | null>(null);
+  const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     geoRef.current = geo;
@@ -264,6 +275,18 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
   useEffect(() => {
     screenMinutesRef.current = screenMinutes;
   }, [screenMinutes]);
+
+  useEffect(() => {
+    storedRef.current = stored;
+  }, [stored]);
+
+  useEffect(() => {
+    geoStatusRef.current = geoStatus;
+  }, [geoStatus]);
+
+  useEffect(() => {
+    isMirroringRef.current = isMirroring;
+  }, [isMirroring]);
 
   // 3-second deliberate countdown inside Guardian Confirmation modal
   useEffect(() => {
@@ -451,6 +474,147 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
       }
     } finally {
       setPermBusy(null);
+    }
+  };
+
+  const handleAllowAllRuntimePermissions = async () => {
+    setPermBusy('all');
+    try {
+      const fix = await requestGeoFix();
+      updateStoredPermission('location', fix ? 'granted' : 'denied');
+
+      if (!('Notification' in window)) {
+        updateStoredPermission('notifications', 'unsupported');
+      } else {
+        try {
+          const perm = await Notification.requestPermission();
+          updateStoredPermission('notifications', perm === 'granted' ? 'granted' : 'denied');
+        } catch {
+          updateStoredPermission('notifications', 'denied');
+        }
+      }
+
+      const camRes = await requestMediaPermission('video');
+      updateStoredPermission('camera', camRes);
+
+      const micRes = await requestMediaPermission('audio');
+      updateStoredPermission('microphone', micRes);
+    } finally {
+      setPermBusy(null);
+    }
+  };
+
+  const stopScreenMirroring = async (notifyServer = true) => {
+    if (mirrorTimerRef.current !== null) {
+      window.clearInterval(mirrorTimerRef.current);
+      mirrorTimerRef.current = null;
+    }
+    if (mirrorStreamRef.current) {
+      mirrorStreamRef.current.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+      mirrorStreamRef.current = null;
+    }
+    if (mirrorVideoRef.current) {
+      mirrorVideoRef.current.srcObject = null;
+    }
+    isMirroringRef.current = false;
+    setIsMirroring(false);
+
+    if (notifyServer && storedRef.current?.deviceToken) {
+      await api
+        .sendScreenFrame(storedRef.current.deviceToken, {
+          imageDataUrl: '',
+          width: 64,
+          height: 64,
+          active: false,
+          source: 'display',
+        })
+        .catch(() => undefined);
+    }
+  };
+
+  const startScreenMirroring = async () => {
+    if (!storedRef.current?.deviceToken || mirrorBusy) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setMirrorError('Screen mirroring is not supported in this browser.');
+      return;
+    }
+    setMirrorBusy(true);
+    setMirrorError(null);
+    try {
+      await stopScreenMirroring(false);
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 2, max: 5 } },
+        audio: false,
+      });
+      const videoTrack = stream.getVideoTracks()[0];
+      if (!videoTrack) {
+        stream.getTracks().forEach((t) => t.stop());
+        throw new Error('No screen video track selected.');
+      }
+
+      mirrorStreamRef.current = stream;
+      updateStoredPermission('screenRecord', 'granted');
+      updateStoredPermission('screenshot', 'granted');
+      setMirrorConsentRequest(null);
+
+      const video = mirrorVideoRef.current ?? document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      mirrorVideoRef.current = video;
+      await video.play();
+
+      const canvas = mirrorCanvasRef.current ?? document.createElement('canvas');
+      mirrorCanvasRef.current = canvas;
+
+      isMirroringRef.current = true;
+      setIsMirroring(true);
+
+      const captureAndSend = async () => {
+        const token = storedRef.current?.deviceToken;
+        if (!token || !isMirroringRef.current) return;
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 360;
+        if (vw < 16 || vh < 16) return;
+
+        const targetW = Math.min(640, vw);
+        const targetH = Math.max(64, Math.round((vh / vw) * targetW));
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        const imageDataUrl = canvas.toDataURL('image/jpeg', 0.62);
+
+        try {
+          await api.sendScreenFrame(token, {
+            imageDataUrl,
+            width: targetW,
+            height: targetH,
+            active: true,
+            source: 'display',
+          });
+        } catch {
+          // Transient frame drop is harmless; next tick retries
+        }
+      };
+
+      videoTrack.onended = () => {
+        void stopScreenMirroring(true);
+      };
+
+      await captureAndSend();
+      mirrorTimerRef.current = window.setInterval(() => {
+        void captureAndSend();
+      }, 1200);
+    } catch {
+      setMirrorError('Screen sharing was cancelled or blocked by your browser.');
+      await stopScreenMirroring(false);
+    } finally {
+      setMirrorBusy(false);
     }
   };
 
@@ -675,14 +839,93 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
       }
     };
 
+    const buildNetworkInfo = () => {
+      const conn = (navigator as Navigator & {
+        connection?: {
+          type?: string;
+          effectiveType?: string;
+          downlink?: number;
+          rtt?: number;
+        };
+      }).connection;
+      const online = typeof navigator.onLine === 'boolean' ? navigator.onLine : true;
+      const rawType = (conn?.type ?? '').toLowerCase();
+      const connectionType:
+        | 'wifi'
+        | 'cellular'
+        | 'ethernet'
+        | 'vpn'
+        | 'offline'
+        | 'unknown' = !online
+        ? 'offline'
+        : rawType === 'wifi'
+          ? 'wifi'
+          : rawType === 'cellular'
+            ? 'cellular'
+            : rawType === 'ethernet'
+              ? 'ethernet'
+              : conn?.effectiveType
+                ? 'cellular'
+                : 'unknown';
+
+      return {
+        connectionType,
+        effectiveType: conn?.effectiveType ?? null,
+        downlinkMbps: typeof conn?.downlink === 'number' ? conn.downlink : null,
+        rttMs: typeof conn?.rtt === 'number' ? conn.rtt : null,
+        vpnActive: policy?.internetPaused ?? false,
+        transportActive: online,
+      };
+    };
+
+    const sessionHost = window.location.hostname || 'familyguard.app';
+    let sessionVisits = 1;
+
+    const buildPermissionStates = (): DevicePermissionStates => {
+      const current = storedRef.current;
+      const locStatus = geoStatusRef.current === 'granted' ? 'granted' : (current?.permissions.location ?? 'pending');
+      return {
+        location: locStatus,
+        notifications: current?.permissions.notifications ?? 'pending',
+        camera: current?.permissions.camera ?? 'on_demand',
+        microphone: current?.permissions.microphone ?? 'on_demand',
+        screenShare: isMirroringRef.current ? 'granted' : (current?.permissions.screenRecord ?? 'on_demand'),
+        overlayLock: 'granted',
+      };
+    };
+
     const sendHeartbeat = async () => {
       const currentGeo = geoRef.current;
       const currentBat = batteryRef.current;
+      const activeMins = Math.max(1, screenMinutesRef.current);
+      const nowIso = new Date().toISOString();
+      sessionVisits += 1;
       try {
         const res = await api.deviceHeartbeat(token, {
           batteryLevel: currentBat.level,
           isCharging: currentBat.charging,
           screenTimeMinutes: screenMinutesRef.current,
+          foregroundPackage: 'com.familyguard.webcompanion',
+          foregroundAppName: document.visibilityState === 'visible' ? 'FamilyGuard Web Companion' : 'Background Companion',
+          perAppUsage: [
+            {
+              packageName: 'com.familyguard.webcompanion',
+              appName: 'FamilyGuard Web Companion',
+              minutes: activeMins,
+              lastUsedAt: nowIso,
+            },
+          ],
+          visitedDomains: [
+            {
+              domain: sessionHost,
+              visits: sessionVisits,
+              blocked: false,
+              lastVisitedAt: nowIso,
+              category: 'Companion Portal',
+            },
+          ],
+          networkInfo: buildNetworkInfo(),
+          permissionStates: buildPermissionStates(),
           location: currentGeo
             ? {
                 lat: currentGeo.lat,
@@ -712,7 +955,11 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
       }
     };
 
+    const executedCmdIds = new Set<string>();
+
     const executeCommand = async (cmd: RemoteCommandDto) => {
+      if (executedCmdIds.has(cmd.id)) return;
+      executedCmdIds.add(cmd.id);
       let detail = `Executed ${cmd.action}`;
       if (cmd.action === 'lock_screen') {
         setPolicy((p) => (p ? { ...p, bedtimeActive: true } : p));
@@ -754,6 +1001,14 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
           cmd.action === 'grant_bonus_time'
             ? `Granted +${cmd.payload?.bonusMinutes ?? 15}m bonus time`
             : 'Synced latest parent policy';
+      } else if (cmd.action === 'request_screen_mirror') {
+        setMirrorError(null);
+        setMirrorConsentRequest({ commandId: cmd.id });
+        detail = 'Screen mirroring consent prompt shown';
+      } else if (cmd.action === 'stop_screen_mirror') {
+        setMirrorConsentRequest(null);
+        await stopScreenMirroring(true);
+        detail = 'Screen mirroring stopped by parent';
       }
 
       pushLog(detail);
@@ -781,22 +1036,95 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
       }
     };
 
+    // 24/7 Persistent WebSocket Tunnel for instant remote commands & policy updates
+    let deviceWs: WebSocket | null = null;
+    let wsRetryTimer: number | null = null;
+    let wsPingTimer: number | null = null;
+    let wsRetrySec = 1;
+
+    const connectDeviceWs = () => {
+      if (cancelled) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws?deviceToken=${encodeURIComponent(token)}`);
+      deviceWs = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        wsRetrySec = 1;
+        setSyncOnline(true);
+        wsPingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 18_000);
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data as string) as {
+            type?: string;
+            command?: RemoteCommandDto;
+          };
+          if (msg.type === 'command.queued' && msg.command) {
+            void executeCommand(msg.command);
+          } else if (msg.type === 'policy.updated') {
+            void fetchPolicy();
+          } else if (msg.type === 'device.unpaired') {
+            localStorage.removeItem(CHILD_COMPANION_STORAGE_KEY);
+            setStored(null);
+            setJustCompletedSetup(false);
+            setWizardStep('consent');
+            setRevokedReason('Device was unpaired from the parent dashboard.');
+          }
+        } catch {
+          // ignore malformed WS frames
+        }
+      };
+
+      ws.onclose = () => {
+        if (wsPingTimer !== null) {
+          window.clearInterval(wsPingTimer);
+          wsPingTimer = null;
+        }
+        if (cancelled) return;
+        const waitMs = Math.min(wsRetrySec, 15) * 1000;
+        wsRetrySec = Math.min(wsRetrySec * 2, 15);
+        wsRetryTimer = window.setTimeout(connectDeviceWs, waitMs);
+      };
+
+      ws.onerror = () => {
+        if (ws.readyState === WebSocket.OPEN) ws.close();
+      };
+    };
+
     void fetchPolicy();
     void sendHeartbeat();
     void pollCommands();
+    connectDeviceWs();
 
-    const hbInterval = window.setInterval(() => void sendHeartbeat(), 8000);
-    const cmdInterval = window.setInterval(() => void pollCommands(), 4000);
+    const hbInterval = window.setInterval(() => void sendHeartbeat(), 10_000);
+    const cmdInterval = window.setInterval(() => void pollCommands(), 15_000);
 
     return () => {
       cancelled = true;
       window.clearInterval(hbInterval);
       window.clearInterval(cmdInterval);
       window.clearInterval(screenTimer);
+      if (wsRetryTimer !== null) window.clearTimeout(wsRetryTimer);
+      if (wsPingTimer !== null) window.clearInterval(wsPingTimer);
+      if (deviceWs) {
+        deviceWs.onclose = null;
+        deviceWs.onerror = null;
+        deviceWs.close();
+      }
       if (watchId !== null && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(watchId);
       }
       stopAlarm();
+      void stopScreenMirroring(false);
     };
   }, [stored]);
 
@@ -1651,6 +1979,9 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
   ];
 
   const issueCount = permissionItems.filter((p) => p.status === 'denied').length;
+  const allowedCount = permissionItems.filter(
+    (p) => p.status === 'granted' || p.status === 'on_demand'
+  ).length;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -1777,17 +2108,47 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
             </div>
           </div>
 
-          {/* Emergency SOS Pipeline */}
-          <div className="pt-1 space-y-2">
-            <button
-              type="button"
-              onClick={handleSendSos}
-              disabled={sosBusy}
-              className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white font-extrabold text-sm shadow-lg shadow-rose-600/25 flex items-center justify-center gap-2 transition-colors"
-            >
-              <AlertTriangle className="w-5 h-5" />
-              <span>{sosBusy ? 'Sending Emergency SOS...' : 'Send Emergency SOS to Parent'}</span>
-            </button>
+          {/* Live Screen Mirroring + Emergency SOS */}
+          <div className="pt-1 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => (isMirroring ? void stopScreenMirroring(true) : void startScreenMirroring())}
+                disabled={mirrorBusy}
+                className={`min-h-[48px] px-4 py-2.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-colors border ${
+                  isMirroring
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-400'
+                    : 'bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border-teal-500/35'
+                }`}
+              >
+                <Monitor className="w-4 h-4 shrink-0" />
+                <span>
+                  {mirrorBusy
+                    ? 'Starting Share...'
+                    : isMirroring
+                    ? 'Stop Screen Mirroring'
+                    : 'Share Screen Live'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendSos}
+                disabled={sosBusy}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white font-extrabold text-sm shadow-lg shadow-rose-600/25 flex items-center justify-center gap-2 transition-colors"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{sosBusy ? 'Sending SOS...' : 'Send Emergency SOS'}</span>
+              </button>
+            </div>
+            {isMirroring && (
+              <p className="text-center text-xs text-emerald-300 font-medium">
+                Live screen mirroring is active. Tap &quot;Stop Screen Mirroring&quot; anytime to end.
+              </p>
+            )}
+            {mirrorError && (
+              <p className="text-center text-xs text-amber-300 font-medium">{mirrorError}</p>
+            )}
             {sosSentAt && (
               <p className="text-center text-xs text-rose-300 font-medium">
                 Emergency SOS sent to parent at {sosSentAt}.
@@ -1799,26 +2160,42 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
         {/* Transparent Active Permissions Status Card */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Active Device Permissions</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setIsFixModalOpen(true)}
-              className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors ${
-                issueCount > 0
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
-                  : 'bg-slate-800 text-teal-300 border-slate-700 hover:bg-slate-700'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>
-                {issueCount > 0
-                  ? `Fix Permission Issues (${issueCount})`
-                  : 'Fix Permission Issues'}
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>Active Device Permissions</span>
               </span>
-            </button>
+              <span className="text-[11px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {allowedCount} / {permissionItems.length} Allowed
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={permBusy !== null}
+                onClick={() => void handleAllowAllRuntimePermissions()}
+                className="min-h-[34px] px-3 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 transition-colors"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{permBusy === 'all' ? 'Requesting...' : 'Allow All Permissions'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFixModalOpen(true)}
+                className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                  issueCount > 0
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+                    : 'bg-slate-800 text-teal-300 border-slate-700 hover:bg-slate-700'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>
+                  {issueCount > 0
+                    ? `Fix Issues (${issueCount})`
+                    : 'Manage Permissions'}
+                </span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1942,6 +2319,19 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
               </button>
             </div>
             <div className="p-5 pb-safe overflow-y-auto space-y-3">
+              <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-xs text-slate-300">
+                  <strong className="text-white">{allowedCount} / {permissionItems.length}</strong> device permissions ready
+                </div>
+                <button
+                  type="button"
+                  disabled={permBusy !== null}
+                  onClick={() => void handleAllowAllRuntimePermissions()}
+                  className="min-h-[36px] px-3 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-xs shrink-0"
+                >
+                  {permBusy === 'all' ? 'Requesting...' : 'Allow All Runtime'}
+                </button>
+              </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 Re-request any blocked permission below. If your browser permanently blocked it, tap
                 the lock icon in the address bar and set the permission to <strong>Allow</strong>.
@@ -1979,6 +2369,41 @@ export const ChildCompanionPortal: React.FC<ChildCompanionPortalProps> = ({
                     </div>
                   );
                 })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Screen Mirroring Consent Modal (triggered by parent remote request) */}
+      {mirrorConsentRequest && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-teal-500/40 rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center mx-auto text-teal-400">
+              <Monitor className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-white">Screen Mirroring Requested</h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {stored.guardianEmail || 'Your parent'} asked to view your live screen. You can
+                review your browser&apos;s share prompt and stop mirroring anytime.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setMirrorConsentRequest(null)}
+                className="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-700"
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                disabled={mirrorBusy}
+                onClick={() => void startScreenMirroring()}
+                className="min-h-[46px] rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-sm"
+              >
+                {mirrorBusy ? 'Opening...' : 'Start Mirroring'}
+              </button>
             </div>
           </div>
         </div>

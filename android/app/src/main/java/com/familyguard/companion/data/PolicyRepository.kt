@@ -12,7 +12,9 @@ data class EnforcedPolicy(
     val isBedtimeActive: Boolean = false,
     val isInternetPaused: Boolean = false,
     val policyVersion: Int = 0,
-    val lastSyncTimestamp: String = "Not synced yet"
+    val lastSyncTimestamp: String = "Not synced yet",
+    val blockedDomains: Set<String> = emptySet(),
+    val safeSearchEnabled: Boolean = true
 )
 
 data class ChildProfilePrefs(
@@ -91,6 +93,10 @@ class PolicyRepository(context: Context) {
 
     fun savePolicy(policy: EnforcedPolicy) {
         val now = SimpleDateFormat("MMM dd, HH:mm:ss", Locale.getDefault()).format(Date())
+        val cleanedDomains = policy.blockedDomains
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotBlank() }
+            .toSet()
         prefs.edit()
             .putInt("daily_limit_min", policy.dailyLimitMinutes)
             .putString("bedtime_start", policy.bedtimeStart)
@@ -99,6 +105,8 @@ class PolicyRepository(context: Context) {
             .putBoolean("internet_paused", policy.isInternetPaused)
             .putInt("policy_version", policy.policyVersion)
             .putString("last_sync", now)
+            .putStringSet("blocked_domains", cleanedDomains)
+            .putBoolean("safe_search_enabled", policy.safeSearchEnabled)
             .apply()
     }
 
@@ -109,6 +117,27 @@ class PolicyRepository(context: Context) {
         isBedtimeActive = prefs.getBoolean("bedtime_active", false),
         isInternetPaused = prefs.getBoolean("internet_paused", false),
         policyVersion = prefs.getInt("policy_version", 0),
-        lastSyncTimestamp = prefs.getString("last_sync", "Waiting for sync") ?: "Waiting for sync"
+        lastSyncTimestamp = prefs.getString("last_sync", "Waiting for sync") ?: "Waiting for sync",
+        blockedDomains = prefs.getStringSet("blocked_domains", emptySet())?.toSet() ?: emptySet(),
+        safeSearchEnabled = prefs.getBoolean("safe_search_enabled", true)
     )
+
+    @Synchronized
+    fun markCommandExecuted(commandId: String): Boolean {
+        if (commandId.isBlank()) return false
+        val raw = prefs.getString("executed_cmd_ids", "") ?: ""
+        val ids = raw.split(",").filter { it.isNotBlank() }.toMutableList()
+        if (ids.contains(commandId)) return false
+        ids.add(0, commandId)
+        val trimmed = ids.take(120).joinToString(",")
+        prefs.edit().putString("executed_cmd_ids", trimmed).apply()
+        return true
+    }
+
+    @Synchronized
+    fun wasCommandExecuted(commandId: String): Boolean {
+        if (commandId.isBlank()) return false
+        val raw = prefs.getString("executed_cmd_ids", "") ?: ""
+        return raw.split(",").contains(commandId)
+    }
 }

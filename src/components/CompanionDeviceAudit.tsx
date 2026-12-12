@@ -1,13 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ActivityAlert,
   ChildProfile,
   ManifestPermissionGroup,
   PermissionAccessEvent,
   RemotePushSyncEvent,
+  TimeRequest,
 } from '../types';
+import type { RemoteCommandDto } from '../../shared/api';
 import { SyncHistory } from './SyncHistory';
 import { COMPANION_MANIFEST_XML } from '../data/manifestSpec';
 import { api, describeApiError } from '../lib/apiClient';
+import {
+  buildDeviceActivityAndSyncCsv,
+  downloadCsvFile,
+  safeFilenamePart,
+} from '../lib/csvExport';
 import {
   ShieldAlert,
   MapPin,
@@ -36,6 +44,9 @@ import {
 interface CompanionDeviceAuditProps {
   child: ChildProfile;
   syncHistory: RemotePushSyncEvent[];
+  alerts?: ActivityAlert[];
+  timeRequests?: TimeRequest[];
+  remoteCommands?: RemoteCommandDto[];
   onTriggerManualSync: (childId: string) => void;
   onRetrySync: (eventId: string) => void;
   onClearSyncHistory: (childId: string) => void;
@@ -49,6 +60,9 @@ interface ProbeFeedback {
 export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   child,
   syncHistory,
+  alerts = [],
+  timeRequests = [],
+  remoteCommands = [],
   onTriggerManualSync,
   onRetrySync,
   onClearSyncHistory,
@@ -61,12 +75,42 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   const [lowBatteryThreshold, setLowBatteryThreshold] = useState<number>(20);
   const [auditLogs, setAuditLogs] = useState<PermissionAccessEvent[]>([]);
 
-  // Play-Store-compliant subsystems derived live from COMPANION_MANIFEST_XML and current child telemetry
+  // Play-Store-compliant subsystems derived live from COMPANION_MANIFEST_XML and live device permissionStates
   const permissionGroups = useMemo<ManifestPermissionGroup[]>(() => {
     const syncLabel = lastProbeTime ?? child.lastSeen ?? 'Awaiting device sync';
     const locationSyncLabel = child.location.updatedTime || syncLabel;
-    const baseStatus = child.isOnline ? 'granted' : 'pending';
-    const baseHealth = child.isOnline ? 100 : 0;
+    const states = child.permissionStates;
+
+    const resolveState = (
+      reported: ManifestPermissionGroup['status'] | undefined,
+      fallback: ManifestPermissionGroup['status']
+    ): { status: ManifestPermissionGroup['status']; health: number } => {
+      const status = reported ?? fallback;
+      const health =
+        status === 'granted' ? 100 : status === 'on_demand' ? 85 : status === 'pending' ? 0 : 0;
+      return { status, health };
+    };
+
+    const onlineFallback: ManifestPermissionGroup['status'] = child.isOnline ? 'granted' : 'pending';
+    const loc = resolveState(states?.location, onlineFallback);
+    const usage = resolveState(states?.usageAccess, onlineFallback);
+    const overlay = resolveState(states?.overlayLock, onlineFallback);
+    const accessibility = resolveState(states?.accessibility, onlineFallback);
+    const vpn = resolveState(states?.vpnFilter, onlineFallback);
+    const notif = resolveState(states?.notifications, onlineFallback);
+    const admin = resolveState(states?.deviceAdmin, onlineFallback);
+    const batteryOpt = resolveState(states?.batteryOptimization, onlineFallback);
+    const cam = resolveState(states?.camera, child.isOnline ? 'granted' : 'pending');
+    const mic = resolveState(states?.microphone, 'pending');
+    const screen = resolveState(states?.screenShare, 'on_demand');
+
+    const reliabilityStatus: ManifestPermissionGroup['status'] =
+      admin.status === 'granted' && batteryOpt.status === 'granted'
+        ? 'granted'
+        : admin.status === 'denied' || batteryOpt.status === 'denied'
+          ? 'denied'
+          : onlineFallback;
+    const reliabilityHealth = Math.round((admin.health + batteryOpt.health) / 2);
 
     return [
       {
@@ -79,8 +123,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           'android.permission.ACCESS_BACKGROUND_LOCATION',
         ],
         hardwareFeature: 'android.hardware.location.gps',
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: loc.status,
+        syncHealthPercent: loc.health,
         lastSyncTime: locationSyncLabel,
         description:
           'Transparent foreground & geofence boundary telemetry for Safe Zones with ongoing user notification.',
@@ -91,8 +135,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         categoryName: 'App Usage & Screen Time Enforcement',
         icon: 'Clock',
         permissions: ['android.permission.PACKAGE_USAGE_STATS'],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: usage.status,
+        syncHealthPercent: usage.health,
         lastSyncTime: syncLabel,
         description:
           'Reads per-app foreground duration via UsageStatsManager to enforce daily screen quotas.',
@@ -103,11 +147,23 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         categoryName: 'Bedtime & Limit Lock Overlay',
         icon: 'ShieldAlert',
         permissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: overlay.status,
+        syncHealthPercent: overlay.health,
         lastSyncTime: syncLabel,
         description:
           'Displays DeviceLockedActivity when bedtime or app quotas trigger while keeping emergency dialing available.',
+        isRuntime: true,
+      },
+      {
+        id: 'accessibility',
+        categoryName: 'Accessibility App Guardrail Service',
+        icon: 'ShieldAlert',
+        permissions: ['android.permission.BIND_ACCESSIBILITY_SERVICE'],
+        status: accessibility.status,
+        syncHealthPercent: accessibility.health,
+        lastSyncTime: syncLabel,
+        description:
+          'Disclosed AccessibilityService monitoring window transitions to enforce bedtime locks (canRetrieveWindowContent=false).',
         isRuntime: true,
       },
       {
@@ -115,8 +171,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         categoryName: 'Local Web Content Firewall (VpnService)',
         icon: 'Wifi',
         permissions: ['android.permission.BIND_VPN_SERVICE'],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: vpn.status,
+        syncHealthPercent: vpn.health,
         lastSyncTime: syncLabel,
         description:
           'Enforces SafeSearch, category filters, and custom blocked domains on-device via local Android VpnService.',
@@ -134,8 +190,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           'android.permission.FOREGROUND_SERVICE_LOCATION',
           'android.permission.RECEIVE_BOOT_COMPLETED',
         ],
-        status: child.isInternetPaused ? 'denied' : baseStatus,
-        syncHealthPercent: child.isInternetPaused ? 0 : baseHealth,
+        status: child.isInternetPaused ? 'denied' : onlineFallback,
+        syncHealthPercent: child.isInternetPaused ? 0 : child.isOnline ? 100 : 0,
         lastSyncTime: syncLabel,
         description:
           'Maintains visible foreground sync loop and restores protection cleanly after device restarts.',
@@ -146,8 +202,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         categoryName: 'Persistent Disclosure & Alerts',
         icon: 'Bell',
         permissions: ['android.permission.POST_NOTIFICATIONS'],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: notif.status,
+        syncHealthPercent: notif.health,
         lastSyncTime: syncLabel,
         description:
           'Displays the mandatory Google Play transparent monitoring notification, bedtime warnings, and parent alerts.',
@@ -162,8 +218,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
           'android.permission.WAKE_LOCK',
         ],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: reliabilityStatus,
+        syncHealthPercent: reliabilityHealth,
         lastSyncTime: syncLabel,
         description:
           'Activates Device Administrator screen-lock enforcement, battery optimization exemption, OEM auto-start readiness, and power-saving check.',
@@ -175,8 +231,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         icon: 'Camera',
         permissions: ['android.permission.CAMERA'],
         hardwareFeature: 'android.hardware.camera',
-        status: child.isOnline ? 'granted' : 'pending',
-        syncHealthPercent: child.isOnline ? 90 : 0,
+        status: cam.status,
+        syncHealthPercent: cam.health,
         lastSyncTime: syncLabel,
         description:
           'Disclosed camera access for QR pairing handshake and consented safety check-ins (visible OS camera indicator always active).',
@@ -188,23 +244,23 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
         icon: 'Mic',
         permissions: ['android.permission.RECORD_AUDIO'],
         hardwareFeature: 'android.hardware.microphone',
-        status: 'pending',
-        syncHealthPercent: 0,
-        lastSyncTime: 'Requires per-session consent',
+        status: mic.status,
+        syncHealthPercent: mic.health,
+        lastSyncTime: mic.status === 'granted' ? syncLabel : 'Requires per-session consent',
         description:
           'Optional runtime microphone permission for disclosed parent-child safety check-ins. Android displays the system microphone indicator whenever active.',
         isRuntime: true,
       },
       {
         id: 'screen_capture',
-        categoryName: 'Screenshot & Screen Record (MediaProjection)',
+        categoryName: 'Live Screen Mirroring (MediaProjection)',
         icon: 'Monitor',
         permissions: ['android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION'],
-        status: 'pending',
-        syncHealthPercent: 0,
-        lastSyncTime: 'Per-session OS prompt required',
+        status: screen.status,
+        syncHealthPercent: screen.health,
+        lastSyncTime: screen.status === 'granted' ? syncLabel : 'Per-session OS prompt required',
         description:
-          'User-approved screenshot and screen recording via Android MediaProjectionManager / browser getDisplayMedia. Requires explicit system confirmation and visible casting badge each session.',
+          'User-approved live screen mirroring via Android MediaProjectionManager / browser getDisplayMedia. Requires explicit system confirmation and visible casting badge each session.',
         isRuntime: true,
       },
       {
@@ -215,15 +271,22 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           'android.permission.SYSTEM_ALERT_WINDOW',
           'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
         ],
-        status: baseStatus,
-        syncHealthPercent: baseHealth,
+        status: overlay.status,
+        syncHealthPercent: overlay.health,
         lastSyncTime: syncLabel,
         description:
-          'Executes disclosed parent commands: lock/unlock screen, pause/resume internet, loud device alarm, on-screen notices, bonus screen time, and GPS ping.',
+          'Executes disclosed parent commands: lock/unlock screen, pause/resume internet, loud device alarm, on-screen notices, screen mirroring prompt, and GPS ping.',
         isRuntime: true,
       },
     ];
-  }, [child.isOnline, child.isInternetPaused, child.lastSeen, child.location.updatedTime, lastProbeTime]);
+  }, [
+    child.isOnline,
+    child.isInternetPaused,
+    child.lastSeen,
+    child.location.updatedTime,
+    child.permissionStates,
+    lastProbeTime,
+  ]);
 
   const rawManifestXml = COMPANION_MANIFEST_XML;
 
@@ -284,8 +347,21 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
     }
   };
 
-  // RFC 4180 CSV export
-  const exportCsv = () => {
+  // Combined RFC 4180 CSV export (Device Snapshot + Sync History + Remote Commands + Alerts + Diagnostic Probes)
+  const exportCombinedActivityCsv = () => {
+    const { filename, headers, rows } = buildDeviceActivityAndSyncCsv({
+      child,
+      syncEvents: syncHistory,
+      alerts,
+      timeRequests,
+      remoteCommands,
+      diagnosticLogs: auditLogs,
+    });
+    downloadCsvFile(filename, headers, rows);
+  };
+
+  // Diagnostic probe log CSV export
+  const exportProbeCsv = () => {
     const headers = [
       'Event ID',
       'Timestamp',
@@ -296,28 +372,20 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
       'Details',
     ];
     const rows = auditLogs.map((log) => [
-      `"${log.id}"`,
-      `"${log.timestamp}"`,
-      `"${log.subsystem}"`,
-      `"${log.permission}"`,
-      `"${log.triggerApp}"`,
-      `"${log.actionTaken}"`,
-      `"${log.details.replace(/"/g, '""')}"`,
+      log.id,
+      log.timestamp,
+      log.subsystem,
+      log.permission,
+      log.triggerApp,
+      log.actionTaken,
+      log.details,
     ]);
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute(
-      'download',
-      `familyguard_permission_audit_${child.name.toLowerCase()}_${Date.now()}.csv`
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadCsvFile(
+      `familyguard-${safeFilenamePart(child.name)}-diagnostic-probes-${dateStamp}.csv`,
+      headers,
+      rows
     );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   };
 
   const getSubsystemIcon = (iconName: string) => {
@@ -346,6 +414,9 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
   const overallHealth = Math.round(
     permissionGroups.reduce((acc, g) => acc + g.syncHealthPercent, 0) / permissionGroups.length
   );
+  const allowedSubsystemsCount = permissionGroups.filter(
+    (g) => g.status === 'granted' || g.status === 'on_demand'
+  ).length;
 
   // Device Battery Metric & Low-Battery Alert State (only flag low battery when telemetry has reported > 0% or online)
   const hasBatteryTelemetry = child.isOnline || child.batteryLevel > 0 || child.isCharging;
@@ -425,8 +496,8 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
             <h2 className="text-base sm:text-lg font-bold text-white">
               Companion Device Permissions &amp; Sync Readiness
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              {permissionGroups.length} Play-Safe Subsystems
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono tabular-nums bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              {allowedSubsystemsCount} / {permissionGroups.length} Device-Level Allowed
             </span>
             {isLowBattery && (
               <span
@@ -464,12 +535,12 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           </button>
 
           <button
-            onClick={exportCsv}
-            disabled={auditLogs.length === 0}
-            className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors"
+            type="button"
+            onClick={exportCombinedActivityCsv}
+            className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5 text-teal-400" />
-            <span>Export CSV</span>
+            <Download className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+            <span>Export Activity &amp; Sync CSV</span>
           </button>
         </div>
       </div>
@@ -680,16 +751,22 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         group.status === 'granted'
                           ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                          : group.status === 'pending'
-                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                            : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                          : group.status === 'on_demand'
+                            ? 'bg-teal-500/10 text-teal-300 border border-teal-500/20'
+                            : group.status === 'pending'
+                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}
                     >
                       {group.status === 'granted'
-                        ? 'Granted & Active'
-                        : group.status === 'pending'
-                          ? 'Awaiting Device Sync'
-                          : 'Restricted by Rule'}
+                        ? 'Allowed'
+                        : group.status === 'on_demand'
+                          ? 'Per-Session'
+                          : group.status === 'pending'
+                            ? 'Awaiting Device Sync'
+                            : group.status === 'unsupported'
+                              ? 'Not Supported'
+                              : 'Needs Permission'}
                     </span>
                     <span className="text-[11px] text-slate-400 truncate">Sync: {group.lastSyncTime}</span>
                   </div>
@@ -795,11 +872,12 @@ export const CompanionDeviceAudit: React.FC<CompanionDeviceAuditProps> = ({
           </div>
           {auditLogs.length > 0 && (
             <button
-              onClick={exportCsv}
-              className="min-h-[40px] self-start sm:self-auto text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1"
+              type="button"
+              onClick={exportProbeCsv}
+              className="min-h-[40px] self-start sm:self-auto text-xs text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1 whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download CSV</span>
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>Download Probe CSV</span>
             </button>
           )}
         </div>

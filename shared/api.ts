@@ -150,14 +150,69 @@ export interface ServerLocation {
   at: string;
 }
 
+export type DevicePermissionStatus =
+  | 'granted'
+  | 'denied'
+  | 'on_demand'
+  | 'unsupported'
+  | 'pending';
+
+export interface DevicePermissionStates {
+  deviceAdmin?: DevicePermissionStatus;
+  usageAccess?: DevicePermissionStatus;
+  overlayLock?: DevicePermissionStatus;
+  accessibility?: DevicePermissionStatus;
+  batteryOptimization?: DevicePermissionStatus;
+  location?: DevicePermissionStatus;
+  camera?: DevicePermissionStatus;
+  microphone?: DevicePermissionStatus;
+  notifications?: DevicePermissionStatus;
+  screenShare?: DevicePermissionStatus;
+  vpnFilter?: DevicePermissionStatus;
+}
+
+export interface AppUsageItem {
+  packageName: string;
+  appName?: string;
+  minutes: number;
+  lastUsedAt?: string;
+}
+
+export interface VisitedDomainItem {
+  domain: string;
+  visits: number;
+  blocked: boolean;
+  lastVisitedAt: string;
+  category?: string;
+}
+
+export interface NetworkTelemetry {
+  connectionType: 'wifi' | 'cellular' | 'ethernet' | 'vpn' | 'offline' | 'unknown';
+  carrierOrSsid?: string | null;
+  effectiveType?: string | null;
+  signalStrengthDbm?: number | null;
+  downlinkMbps?: number | null;
+  rttMs?: number | null;
+  vpnActive?: boolean;
+  dnsServer?: string | null;
+  localIp?: string | null;
+  rxBytesToday?: number | null;
+  txBytesToday?: number | null;
+  transportActive?: boolean;
+}
+
 export interface HeartbeatRequest {
   batteryLevel: number;
   isCharging: boolean;
   screenTimeMinutes: number;
-  perAppUsage?: { packageName: string; minutes: number }[];
+  perAppUsage?: AppUsageItem[];
+  visitedDomains?: VisitedDomainItem[];
   foregroundPackage?: string;
+  foregroundAppName?: string;
+  networkInfo?: NetworkTelemetry;
   location?: HeartbeatLocation;
   policyVersionApplied?: number;
+  permissionStates?: DevicePermissionStates;
 }
 
 export interface HeartbeatResponse {
@@ -177,7 +232,26 @@ export type RemoteCommandAction =
   | 'ping_location'
   | 'send_message'
   | 'grant_bonus_time'
-  | 'force_sync';
+  | 'force_sync'
+  | 'request_screen_mirror'
+  | 'stop_screen_mirror';
+
+export interface ScreenMirrorFrame {
+  imageDataUrl: string;
+  width: number;
+  height: number;
+  capturedAt: string;
+  source: 'display' | 'android_media_projection';
+  active: boolean;
+}
+
+export interface ScreenFrameRequest {
+  imageDataUrl: string;
+  width: number;
+  height: number;
+  active: boolean;
+  source?: 'display' | 'android_media_projection';
+}
 
 export type RemoteCommandStatus =
   | 'queued'
@@ -220,6 +294,7 @@ export interface ServerChildView {
   name: string;
   paired: boolean;
   isOnline: boolean;
+  wsConnected?: boolean;
   lastSeenAt: string | null;
   pairedAt: string | null;
   pairingCode?: string | null;
@@ -231,24 +306,35 @@ export interface ServerChildView {
   isCharging: boolean | null;
   screenTimeMinutes: number | null;
   foregroundPackage: string | null;
+  foregroundAppName?: string | null;
+  perAppUsage?: AppUsageItem[];
+  visitedDomains?: VisitedDomainItem[];
+  networkInfo?: NetworkTelemetry | null;
   location: ServerLocation | null;
   policyVersion: number;
   policyAckedVersion: number | null;
   heartbeatCount: number;
+  permissionStates?: DevicePermissionStates | null;
 }
 
 export interface ChildStatusResponse {
   childId: string;
   paired: boolean;
   isOnline: boolean;
+  wsConnected?: boolean;
   lastSeenAt: string | null;
   batteryLevel: number | null;
   screenTimeMinutes: number | null;
   foregroundPackage: string | null;
+  foregroundAppName?: string | null;
+  perAppUsage?: AppUsageItem[];
+  visitedDomains?: VisitedDomainItem[];
+  networkInfo?: NetworkTelemetry | null;
   policyVersion: number;
   policyAckedVersion: number | null;
   heartbeatCount: number;
   deviceModel: string | null;
+  permissionStates?: DevicePermissionStates | null;
 }
 
 export interface HealthResponse {
@@ -297,7 +383,29 @@ export type WsEvent =
       isCharging: boolean;
       screenTimeMinutes: number;
       foregroundPackage: string | null;
+      foregroundAppName?: string | null;
+      perAppUsage?: AppUsageItem[];
+      visitedDomains?: VisitedDomainItem[];
+      networkInfo?: NetworkTelemetry | null;
+      wsConnected?: boolean;
       location: ServerLocation | null;
+      permissionStates?: DevicePermissionStates | null;
+    }
+  | {
+      type: 'device.channel';
+      childId: string;
+      wsConnected: boolean;
+      at: string;
+    }
+  | {
+      type: 'device.screen_frame';
+      childId: string;
+      frame: ScreenMirrorFrame;
+    }
+  | {
+      type: 'device.screen_stopped';
+      childId: string;
+      stoppedAt: string;
     }
   | {
       type: 'device.sos';

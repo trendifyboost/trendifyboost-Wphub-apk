@@ -1,4 +1,13 @@
-import type { PolicyAppLimit, PolicySchedule, PolicyWebFilters, RemoteCommandDto } from '../shared/api';
+import type {
+  AppUsageItem,
+  DevicePermissionStates,
+  NetworkTelemetry,
+  PolicyAppLimit,
+  PolicySchedule,
+  PolicyWebFilters,
+  RemoteCommandDto,
+  VisitedDomainItem,
+} from '../shared/api';
 
 export interface StoredPolicy {
   version: number;
@@ -25,11 +34,15 @@ export interface StoredTelemetry {
   isCharging: boolean | null;
   screenTimeMinutes: number | null;
   foregroundPackage: string | null;
-  perAppUsage: { packageName: string; minutes: number }[];
+  foregroundAppName?: string | null;
+  perAppUsage: AppUsageItem[];
+  visitedDomains?: VisitedDomainItem[];
+  networkInfo?: NetworkTelemetry | null;
   location: StoredLocation | null;
   heartbeatCount: number;
   policyAckedVersion: number | null;
   updatedAt: string | null;
+  permissionStates?: DevicePermissionStates | null;
 }
 
 export interface StoredPairing {
@@ -82,10 +95,14 @@ export function emptyTelemetry(): StoredTelemetry {
     isCharging: null,
     screenTimeMinutes: null,
     foregroundPackage: null,
+    foregroundAppName: null,
     perAppUsage: [],
+    visitedDomains: [],
+    networkInfo: null,
     location: null,
     heartbeatCount: 0,
     policyAckedVersion: null,
     updatedAt: null,
+    permissionStates: null,
   };
 }

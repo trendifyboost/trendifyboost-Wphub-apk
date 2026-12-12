@@ -21,6 +21,8 @@ export const ALLOWED_REMOTE_ACTIONS: ReadonlySet<RemoteCommandAction> = new Set(
   'send_message',
   'grant_bonus_time',
   'force_sync',
+  'request_screen_mirror',
+  'stop_screen_mirror',
 ]);
 
 export function parseRemoteCommandInput(body: unknown): {

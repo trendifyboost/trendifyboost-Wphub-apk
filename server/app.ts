@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Express } from 'express';
+import type { ScreenMirrorFrame } from '../shared/api';
 import { loadConfig, type ServerConfig } from './env';
 import { createStore, type Store } from './state/store';
 import { emptyState, type DbState } from './types';
@@ -50,22 +51,28 @@ export async function createApp({ config: overrides = {} }: { config?: Partial<S
     app.set('trust proxy', 1);
   }
   app.use(requireJsonBody);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   const server = createServer(app);
+  const screenFrames = new Map<string, ScreenMirrorFrame>();
   const listChildren = () =>
-    Object.values(store.read().children).map((child) => toServerChildView(child, presence.isOnline(child)));
+    Object.values(store.read().children).map((child) =>
+      toServerChildView(child, presence.isOnline(child), presence.isDeviceConnected(child.childId))
+    );
 
   const hub = createHub({
     server,
     allowedOrigins: config.allowedOrigins,
     getChildren: listChildren,
+    tokens,
+    store,
+    presence,
   });
 
   app.use('/api', createHealthRoutes({ store, presence, config, startedAt: now() }));
   app.use('/api/auth', createAuthRoutes({ store, parentTokens, limiter, now }));
-  app.use('/api', createDashboardRoutes({ store, presence, hub, config, now }));
-  app.use('/api/device', createDeviceRoutes({ store, presence, hub, tokens, limiter, config, now }));
+  app.use('/api', createDashboardRoutes({ store, presence, hub, config, now, screenFrames }));
+  app.use('/api/device', createDeviceRoutes({ store, presence, hub, tokens, limiter, config, now, screenFrames }));
   app.use('/usb-api', createUsbProxyRoutes());
 
   const moduleDir = path.dirname(fileURLToPath(import.meta.url));

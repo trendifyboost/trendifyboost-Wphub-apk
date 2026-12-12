@@ -20,6 +20,7 @@ import { usePolicyPush } from './hooks/usePolicyPush';
 import { attachServerPairingCode } from './lib/pairing';
 import { mergeTelemetry } from './lib/telemetry';
 import { api, ApiClientError, describeApiError } from './lib/apiClient';
+import { buildDeviceActivityAndSyncCsv, downloadCsvFile } from './lib/csvExport';
 import {
   ChildProfile,
   AppLimit,
@@ -121,6 +122,7 @@ function serverChildToProfile(sv: ServerChildView): ChildProfile {
     pairingCode: sv.pairingCode ?? '',
     pairingCodeExpiresAt: sv.pairingCodeExpiresAt ?? undefined,
     pairingStatus: 'registered',
+    permissionStates: sv.permissionStates ?? undefined,
   };
 }
 
@@ -762,6 +764,93 @@ export default function App() {
     playChime('success');
   };
 
+  const handleToggleBlockDomain = (childId: string, rawDomain: string, block: boolean) => {
+    const cleanDomain = rawDomain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    if (!cleanDomain) return;
+    setWebFiltersState((prev) => {
+      const current = prev[childId] || createDefaultWebFilter();
+      const filtered = current.customBlockedUrls.filter((d) => d.toLowerCase() !== cleanDomain);
+      const nextBlocked = block ? [cleanDomain, ...filtered] : filtered;
+      return {
+        ...prev,
+        [childId]: { ...current, customBlockedUrls: nextBlocked },
+      };
+    });
+    recordSyncEvent(
+      childId,
+      'Web Filter',
+      block ? `Blocked domain ${cleanDomain} from Live Activity` : `Allowed domain ${cleanDomain}`,
+      JSON.stringify({ type: 'POLICY_WEB_FILTER', domain: cleanDomain, blocked: block })
+    );
+    showToast(block ? `Blocked ${cleanDomain} on device firewall.` : `Unblocked ${cleanDomain}.`, {
+      tone: block ? 'warning' : 'success',
+    });
+    playChime('success');
+  };
+
+  const handleQuickAppLimit = (
+    childId: string,
+    packageName: string,
+    appName: string,
+    status: AppLimit['status'],
+    limitMinutes: number
+  ) => {
+    setAppsState((prev) => {
+      const current = prev[childId] || [];
+      const existingIdx = current.findIndex(
+        (a) => a.packageName.toLowerCase() === packageName.toLowerCase()
+      );
+      const nextApps =
+        existingIdx >= 0
+          ? current.map((a, idx) =>
+              idx === existingIdx ? { ...a, status, dailyLimitMinutes: limitMinutes } : a
+            )
+          : [
+              {
+                id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: appName || packageName,
+                packageName,
+                category: 'utility' as const,
+                iconName: 'Smartphone',
+                dailyLimitMinutes: limitMinutes,
+                usedMinutesToday: 0,
+                status,
+              },
+              ...current,
+            ];
+      return { ...prev, [childId]: nextApps };
+    });
+    recordSyncEvent(
+      childId,
+      'App Limits',
+      status === 'blocked'
+        ? `Blocked app ${appName}`
+        : `Set ${limitMinutes}m daily limit for ${appName}`,
+      JSON.stringify({ type: 'POLICY_APP_LIMIT', packageName, status, limitMinutes })
+    );
+    showToast(
+      status === 'blocked'
+        ? `${appName} blocked on child device.`
+        : `${appName} limited to ${limitMinutes}m/day.`,
+      { tone: status === 'blocked' ? 'warning' : 'success' }
+    );
+    playChime('success');
+  };
+
+  const handleExportFullActivityCsv = (child: ChildProfile) => {
+    const childSync = syncHistory.filter((e) => e.childId === child.id);
+    const childCommands = backend.serverCommands[child.id] ?? [];
+    const { filename, headers, rows } = buildDeviceActivityAndSyncCsv({
+      child,
+      syncEvents: childSync,
+      alerts,
+      timeRequests,
+      remoteCommands: childCommands,
+    });
+    downloadCsvFile(filename, headers, rows);
+    showToast(`Exported full activity & sync CSV for ${child.name}.`);
+  };
+
   const handleAddSafeZone = (newZone: SafeZone) => {
     setSafeZones((prev) => [newZone, ...prev]);
     if (parentAccount?.provider === 'google') {
@@ -1018,10 +1107,17 @@ export default function App() {
     void fetchCommandsForChild(activeChild.id, { silent: activeTab !== 'remote' });
   }, [activeChild?.id, backend.status, activeTab]);
 
-  // Keep Command Queue synced even if the WebSocket reconnects or drops briefly
+  // Keep Command Queue and Screen Mirroring frame synced while on Remote Control tab
   useEffect(() => {
     if (!activeChild?.id || activeTab !== 'remote') return;
     const childId = activeChild.id;
+    void api
+      .getScreenFrame(childId)
+      .then((res) => {
+        backend.setChildScreenFrame(childId, res.frame);
+      })
+      .catch(() => undefined);
+
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchCommandsForChild(childId, { silent: true });
@@ -1083,6 +1179,12 @@ export default function App() {
       } else if (action === 'send_message') {
         playChime('success');
         showToast(`Screen notice queued for ${target.name}.`, { tone: 'success' });
+      } else if (action === 'request_screen_mirror') {
+        playChime('success');
+        showToast(`Screen mirroring consent prompt sent to ${target.name}.`, { tone: 'info' });
+      } else if (action === 'stop_screen_mirror') {
+        backend.setChildScreenFrame(childId, null);
+        showToast(`Screen mirroring stopped for ${target.name}.`, { tone: 'info' });
       }
     } catch (error) {
       showToast(describeApiError(error), { tone: 'warning' });
@@ -1351,6 +1453,9 @@ export default function App() {
                   child={activeChild}
                   isPaired={Boolean(backend.serverChildren[activeChild.id]?.paired)}
                   commands={activeChildCommands}
+                  screenFrame={backend.screenFrames[activeChild.id] ?? null}
+                  apps={activeApps}
+                  webFilter={activeWebFilter}
                   isLoading={isLoadingCommands}
                   serverOnline={backend.status !== 'offline'}
                   onDispatchCommand={handleDispatchRemoteCommand}
@@ -1358,6 +1463,10 @@ export default function App() {
                   onRefreshCommands={async (id) => {
                     await Promise.all([backend.refresh(), fetchCommandsForChild(id)]);
                   }}
+                  onToggleBlockDomain={handleToggleBlockDomain}
+                  onQuickAppLimit={handleQuickAppLimit}
+                  onExportFullActivityCsv={() => handleExportFullActivityCsv(activeChild)}
+                  onNavigatePermissions={() => setActiveTab('diagnostics')}
                   onOpenConnectLink={() => setIsConnectLinkOpen(true)}
                   onOpenBuildApk={() => setActiveTab('apk')}
                   onOpenPRD={() => setIsPRDOpen(true)}
@@ -1419,6 +1528,7 @@ export default function App() {
                   onRejectRequest={handleRejectRequest}
                   onDismissAlert={handleDismissAlert}
                   onClearAllAlerts={handleClearAllAlerts}
+                  onExportFullActivityCsv={() => handleExportFullActivityCsv(activeChild)}
                 />
               )}
 
@@ -1426,6 +1536,9 @@ export default function App() {
                 <CompanionDeviceAudit
                   child={activeChild}
                   syncHistory={syncHistory.filter((e) => e.childId === activeChild.id)}
+                  alerts={alerts}
+                  timeRequests={timeRequests}
+                  remoteCommands={activeChildCommands}
                   onTriggerManualSync={handleTriggerManualSync}
                   onRetrySync={handleRetrySync}
                   onClearSyncHistory={handleClearSyncHistory}

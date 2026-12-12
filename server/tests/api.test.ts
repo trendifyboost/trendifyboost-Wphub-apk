@@ -218,6 +218,19 @@ test('REST + WebSocket pairing flow', async (t) => {
         foregroundPackage: 'com.roblox.client',
         policyVersionApplied: 2,
         location: { lat: 23.8103, lng: 90.4125, accuracyMeters: 12, address: 'Banani, Dhaka' },
+        permissionStates: {
+          deviceAdmin: 'granted',
+          usageAccess: 'granted',
+          overlayLock: 'granted',
+          accessibility: 'granted',
+          batteryOptimization: 'granted',
+          location: 'granted',
+          camera: 'granted',
+          microphone: 'granted',
+          notifications: 'granted',
+          screenShare: 'on_demand',
+          vpnFilter: 'granted',
+        },
       }),
     });
     assert.equal(authorizedHeartbeat.status, 200);
@@ -229,6 +242,9 @@ test('REST + WebSocket pairing flow', async (t) => {
       assert.equal(event.childId, 'child-1');
       assert.equal(event.batteryLevel, 72);
       assert.equal(event.foregroundPackage, 'com.roblox.client');
+      assert.equal(event.permissionStates?.deviceAdmin, 'granted');
+      assert.equal(event.permissionStates?.accessibility, 'granted');
+      assert.equal(event.permissionStates?.screenShare, 'on_demand');
     }
 
     ws.close();
@@ -238,6 +254,8 @@ test('REST + WebSocket pairing flow', async (t) => {
     assert.equal(status.body.batteryLevel, 72);
     assert.equal(status.body.heartbeatCount, 1);
     assert.equal(status.body.policyVersion, 2);
+    assert.equal(status.body.permissionStates?.deviceAdmin, 'granted');
+    assert.equal(status.body.permissionStates?.accessibility, 'granted');
   });
 
   await t.test('remote commands queue, deliver to device, acknowledge, and broadcast over websocket', async () => {
@@ -299,6 +317,93 @@ test('REST + WebSocket pairing flow', async (t) => {
 
     const invalid = await call('/api/children/child-1/commands', jsonInit({ action: 'exec_shell' }));
     assert.equal(invalid.status, 400);
+
+    ws.close();
+  });
+
+  await t.test('screen mirroring commands and live frames stream over websocket', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const feed = eventFeed(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const snap = await feed.next();
+    assert.equal(snap.type, 'snapshot');
+
+    const reqMirror = await call('/api/children/child-1/commands', jsonInit({ action: 'request_screen_mirror' }));
+    assert.equal(reqMirror.status, 201);
+    assert.equal(reqMirror.body.command.action, 'request_screen_mirror');
+    const qEvt = await feed.next();
+    assert.equal(qEvt.type, 'command.queued');
+
+    const pulled = await call('/api/device/commands', {
+      headers: { authorization: `Bearer ${deviceToken}` },
+    });
+    assert.equal(pulled.status, 200);
+    assert.equal(pulled.body.commands[0].action, 'request_screen_mirror');
+    const delivEvt = await feed.next();
+    assert.equal(delivEvt.type, 'command.updated');
+
+    const invalidFrame = await call('/api/device/screen-frame', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${deviceToken}` },
+      body: JSON.stringify({
+        imageDataUrl: 'https://evil.example/img.jpg',
+        width: 540,
+        height: 960,
+        active: true,
+      }),
+    });
+    assert.equal(invalidFrame.status, 400);
+
+    const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+    const postFrame = await call('/api/device/screen-frame', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${deviceToken}` },
+      body: JSON.stringify({
+        imageDataUrl: sampleDataUrl,
+        width: 540,
+        height: 960,
+        active: true,
+        source: 'android_media_projection',
+      }),
+    });
+    assert.equal(postFrame.status, 200);
+    assert.equal(postFrame.body.ok, true);
+
+    const frameEvt = await feed.next();
+    assert.equal(frameEvt.type, 'device.screen_frame');
+    if (frameEvt.type === 'device.screen_frame') {
+      assert.equal(frameEvt.childId, 'child-1');
+      assert.equal(frameEvt.frame.width, 540);
+      assert.equal(frameEvt.frame.height, 960);
+      assert.equal(frameEvt.frame.source, 'android_media_projection');
+      assert.equal(frameEvt.frame.imageDataUrl, sampleDataUrl);
+    }
+
+    const fetchedFrame = await call('/api/children/child-1/screen-frame');
+    assert.equal(fetchedFrame.status, 200);
+    assert.equal(fetchedFrame.body.frame.imageDataUrl, sampleDataUrl);
+
+    const stopFrame = await call('/api/device/screen-frame', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${deviceToken}` },
+      body: JSON.stringify({
+        imageDataUrl: '',
+        width: 64,
+        height: 64,
+        active: false,
+      }),
+    });
+    assert.equal(stopFrame.status, 200);
+
+    const stoppedEvt = await feed.next();
+    assert.equal(stoppedEvt.type, 'device.screen_stopped');
+
+    const clearedFrame = await call('/api/children/child-1/screen-frame');
+    assert.equal(clearedFrame.status, 200);
+    assert.equal(clearedFrame.body.frame, null);
 
     ws.close();
   });

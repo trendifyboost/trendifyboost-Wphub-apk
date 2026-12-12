@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RemoteCommandDto, ServerChildView, WsEvent } from '../../shared/api';
+import type { RemoteCommandDto, ScreenMirrorFrame, ServerChildView, WsEvent } from '../../shared/api';
 import { api } from '../lib/apiClient';
 
 export type BackendStatus = 'connecting' | 'online' | 'offline';
@@ -15,10 +15,12 @@ export interface BackendState {
   status: BackendStatus;
   serverChildren: Record<string, ServerChildView>;
   serverCommands: Record<string, RemoteCommandDto[]>;
+  screenFrames: Record<string, ScreenMirrorFrame | null>;
   latestSos: LiveSosEvent | null;
   lastEventAt: number | null;
   refresh: () => Promise<void>;
   setChildCommands: (childId: string, commands: RemoteCommandDto[]) => void;
+  setChildScreenFrame: (childId: string, frame: ScreenMirrorFrame | null) => void;
   upsertCommand: (command: RemoteCommandDto) => void;
 }
 
@@ -36,6 +38,7 @@ export function useBackend(ownerId?: string): BackendState {
   const [status, setStatus] = useState<BackendStatus>('connecting');
   const [serverChildren, setServerChildren] = useState<Record<string, ServerChildView>>({});
   const [serverCommands, setServerCommands] = useState<Record<string, RemoteCommandDto[]>>({});
+  const [screenFrames, setScreenFrames] = useState<Record<string, ScreenMirrorFrame | null>>({});
   const [latestSos, setLatestSos] = useState<LiveSosEvent | null>(null);
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
 
@@ -60,6 +63,13 @@ export function useBackend(ownerId?: string): BackendState {
     setServerCommands((prev) => ({
       ...prev,
       [childId]: commands,
+    }));
+  };
+
+  const setChildScreenFrame = (childId: string, frame: ScreenMirrorFrame | null): void => {
+    setScreenFrames((prev) => ({
+      ...prev,
+      [childId]: frame,
     }));
   };
 
@@ -104,7 +114,25 @@ export function useBackend(ownerId?: string): BackendState {
             isCharging: event.isCharging,
             screenTimeMinutes: event.screenTimeMinutes,
             foregroundPackage: event.foregroundPackage,
+            ...(event.foregroundAppName !== undefined
+              ? { foregroundAppName: event.foregroundAppName }
+              : {}),
+            ...(event.perAppUsage !== undefined ? { perAppUsage: event.perAppUsage } : {}),
+            ...(event.visitedDomains !== undefined
+              ? { visitedDomains: event.visitedDomains }
+              : {}),
+            ...(event.networkInfo !== undefined ? { networkInfo: event.networkInfo } : {}),
+            ...(event.wsConnected !== undefined ? { wsConnected: event.wsConnected } : {}),
             location: event.location,
+            ...(event.permissionStates !== undefined
+              ? { permissionStates: event.permissionStates }
+              : {}),
+          });
+          break;
+        case 'device.channel':
+          patch(event.childId, {
+            wsConnected: event.wsConnected,
+            ...(event.wsConnected ? { isOnline: true, lastSeenAt: event.at } : {}),
           });
           break;
         case 'device.sos':
@@ -119,10 +147,18 @@ export function useBackend(ownerId?: string): BackendState {
           }
           break;
         case 'device.offline':
-          patch(event.childId, { isOnline: false, lastSeenAt: event.lastSeenAt });
+          patch(event.childId, { isOnline: false, wsConnected: false, lastSeenAt: event.lastSeenAt });
+          setChildScreenFrame(event.childId, null);
           break;
         case 'device.unpaired':
-          patch(event.childId, { paired: false, isOnline: false });
+          patch(event.childId, { paired: false, isOnline: false, wsConnected: false });
+          setChildScreenFrame(event.childId, null);
+          break;
+        case 'device.screen_frame':
+          setChildScreenFrame(event.childId, event.frame);
+          break;
+        case 'device.screen_stopped':
+          setChildScreenFrame(event.childId, null);
           break;
         case 'policy.updated':
           patch(event.childId, { policyVersion: event.policyVersion });
@@ -248,5 +284,16 @@ export function useBackend(ownerId?: string): BackendState {
     };
   }, [ownerId]);
 
-  return { status, serverChildren, serverCommands, latestSos, lastEventAt, refresh, setChildCommands, upsertCommand };
+  return {
+    status,
+    serverChildren,
+    serverCommands,
+    screenFrames,
+    latestSos,
+    lastEventAt,
+    refresh,
+    setChildCommands,
+    setChildScreenFrame,
+    upsertCommand,
+  };
 }

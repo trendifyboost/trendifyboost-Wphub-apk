@@ -17,9 +17,10 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Background sync, notifications, battery exemption, screen-share foreground type, and boot restore -->
+    <!-- Background sync, network telemetry, notifications, battery exemption, screen-share foreground type, and boot restore -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -109,6 +110,18 @@
             </intent-filter>
         </service>
 
+        <!-- 24/7 Persistent WebSocket & Telemetry Service -->
+        <service
+            android:name=".sync.AlwaysOnCompanionService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|location" />
+
+        <!-- Live MediaProjection Screen Mirroring Service -->
+        <service
+            android:name=".mirror.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <!-- Firebase Cloud Messaging Remote Push Sync Service -->
         <service
             android:name=".sync.FcmPolicyService"
@@ -118,12 +131,13 @@
             </intent-filter>
         </service>
 
-        <!-- Re-schedule PolicySyncWorker after device reboot -->
+        <!-- Re-schedule PolicySyncWorker & 24/7 companion after device reboot or update -->
         <receiver
             android:name=".sync.BootCompletedReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

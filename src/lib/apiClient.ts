@@ -18,6 +18,8 @@ import type {
   RegisterChildResponse,
   RegisterParentRequest,
   RemoteCommandDto,
+  ScreenFrameRequest,
+  ScreenMirrorFrame,
   ServerChildView,
 } from '../../shared/api';
 
@@ -125,6 +127,9 @@ export const api = {
       { method: 'POST', body: '{}' }
     ),
 
+  getScreenFrame: (childId: string) =>
+    request<{ childId: string; frame: ScreenMirrorFrame | null }>(`${childPath(childId)}/screen-frame`),
+
   validatePairingCode: (input: { pairingCode: string; deviceUid?: string }) => {
     const payload: PairRequest = {
       pairingCode: input.pairingCode,
@@ -179,6 +184,13 @@ export const api = {
     request<{ ok: boolean }>('/api/device/unpair', {
       method: 'POST',
       body: '{}',
+      headers: { authorization: `Bearer ${deviceToken}` },
+    }),
+
+  sendScreenFrame: (deviceToken: string, body: ScreenFrameRequest) =>
+    request<{ ok: boolean }>('/api/device/screen-frame', {
+      method: 'POST',
+      body: JSON.stringify(body),
       headers: { authorization: `Bearer ${deviceToken}` },
     }),
 

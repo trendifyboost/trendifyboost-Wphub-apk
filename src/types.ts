@@ -1,3 +1,10 @@
+import type {
+  AppUsageItem,
+  DevicePermissionStates,
+  NetworkTelemetry,
+  VisitedDomainItem,
+} from '../shared/api';
+
 export interface LocationData {
   lat: number;
   lng: number;
@@ -18,6 +25,8 @@ export interface ChildProfile {
   batteryLevel: number;
   isCharging: boolean;
   isOnline: boolean;
+  wsConnected?: boolean;
+  heartbeatCount?: number;
   lastSeen: string;
   currentZoneId?: string;
   currentStatus: 'at_home' | 'at_school' | 'in_safe_zone' | 'on_the_move' | 'offline';
@@ -30,6 +39,12 @@ export interface ChildProfile {
   pairingCodeExpiresAt?: string;
   pairingStatus?: 'local' | 'pending' | 'registered';
   pairingWarning?: string;
+  permissionStates?: DevicePermissionStates;
+  foregroundPackage?: string | null;
+  foregroundAppName?: string | null;
+  perAppUsage?: AppUsageItem[];
+  visitedDomains?: VisitedDomainItem[];
+  networkInfo?: NetworkTelemetry | null;
   emergencySos?: {
     active: boolean;
     timestamp: string;
@@ -123,7 +138,7 @@ export interface ManifestPermissionGroup {
   icon: string;
   permissions: string[];
   hardwareFeature?: string;
-  status: 'granted' | 'pending' | 'denied';
+  status: 'granted' | 'on_demand' | 'pending' | 'denied' | 'unsupported';
   syncHealthPercent: number;
   lastSyncTime: string;
   description: string;
